@@ -14,7 +14,7 @@ struct MacRelease: Equatable {
   let commit: String
   let checksum: String
   let size: Int
-  var download: URL { releases.appendingPathComponent("download/\(tag)/\(Self.file)") }
+  var download: URL { Self.releases.appendingPathComponent("download/\(tag)/\(Self.file)") }
 
   enum Failure: LocalizedError {
     case invalid, location, failedSwap, failedStart, needsRecovery
