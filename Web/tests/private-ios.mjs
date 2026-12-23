@@ -228,6 +228,22 @@ async function exercise(native) {
   if (native) await until(() => !approved && actions.at(-1) === "forget", "remote pairing revocation")
   assert(!current().bye)
   assert.equal(tickets.size, 0)
+  if (!native) {
+    // Hide the tab between scanning and the Mac completing approval.
+    approved = false
+    await page.goto("about:blank")
+    await page.goto(origin + "/#tail=" + token(32))
+    await page.locator(".digits").waitFor()
+    await visibility(true)
+    approved = true
+    welcome()
+    await detached()
+    assert.equal(await button("Connect with mic on").count(), 0)
+    await visibility(false)
+    await resumed(2)
+    current().socket.send("ended")
+    await page.getByText("Session closed").waitFor()
+  }
   assert.deepEqual(errors, [])
   await page.close()
 }

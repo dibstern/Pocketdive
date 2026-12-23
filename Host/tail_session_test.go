@@ -95,6 +95,9 @@ func TestPrivateHTTP(t *testing.T) {
 		if w.Code != test.want {
 			t.Errorf("%s %s returned %d, want %d", test.path, test.header, w.Code, test.want)
 		}
+		if (w.Header().Get("X-Pocketdive-Viewer") == "1") != (test.want == 200 && test.path == "/") {
+			t.Fatal("iPhone viewer header must identify only the allowed page")
+		}
 		if test.want == 200 && (w.Body.String() != "phone" || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "wss://"+sampleTail.authority()) || !strings.Contains(w.Header().Get("Permissions-Policy"), "camera=(), microphone=()")) {
 			t.Fatal("missing private resource policy")
 		}
@@ -245,6 +248,48 @@ func welcome(t *testing.T, c *websocket.Conn, voice bool) {
 		t.Fatal("missing heartbeat")
 	}
 }
+func TestManualSkydiveMute(t *testing.T) {
+	p := syntheticTail(t)
+	p.voice.enabled = true
+	c := p.approve(t, true)
+	defer c.Close()
+	welcome(t, c, true)
+	sendPCM := func() {
+		t.Helper()
+		if err := c.WriteMessage(websocket.BinaryMessage, make([]byte, 961)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(state, id string) {
+		t.Helper()
+		var event struct{ Type, State, ID string }
+		if json.Unmarshal([]byte(readText(t, c)), &event) != nil || event.Type != "skydive" ||
+			event.State != state || event.ID != id {
+			t.Fatal("unexpected microphone state")
+		}
+	}
+	for _, routed := range []string{"1", "2"} {
+		// Even a reused phone-side ID must not allow stale Mac events.
+		writeText(t, c, "mic 47")
+		sendPCM()
+		if !strings.HasPrefix(readText(t, c), "level 47 ") {
+			t.Fatal("mic did not start")
+		}
+		if routed == "2" {
+			p.voice.accept("idle 1")
+		}
+		p.voice.accept("listening " + routed)
+		check("listening", "47")
+		p.voice.accept("idle " + routed)
+		check("idle", "47")
+		sendPCM()
+		writeText(t, c, "ping")
+		if readText(t, c) != "pong" {
+			t.Fatal("late audio reached a muted turn")
+		}
+	}
+}
+
 func TestUnlimitedPrivatePairing(t *testing.T) {
 	p := syntheticTail(t)
 	if readText(t, p.dial(t, p.auth(tailSecret()))) != "ended" {

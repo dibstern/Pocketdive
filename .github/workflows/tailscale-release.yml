@@ -23,7 +23,7 @@ jobs:
     steps:
       # Keep the release token separate from builds, dependencies and tests.
       # Do not check out code or unpack or execute the submitted archive.
-      - name: Verify the original build and publish its exact ZIP
+      - name: Verify the original build and publish both verified builds
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -31,14 +31,16 @@ jobs:
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          file=Pocketdive-Tailscale-arm64.zip
+          mac=Pocketdive-Tailscale-arm64.zip
+          phone=Pocketdive-iPhone-unsigned.ipa
           gh api "$repo/contents/.github/tailscale-release.json?ref=$GITHUB_SHA" \
             -H 'Accept: application/vnd.github.raw+json' > release.json
           tag=$(jq -er '.tag' release.json)
           run=$(jq -er '.run_id' release.json)
-          digest=$(jq -er '.sha256' release.json)
+          mac_digest=$(jq -er '.sha256' release.json)
+          phone_digest=$(jq -er '.iphone_sha256' release.json)
           [[ $tag =~ ^tailscale-v[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*$ ]]
-          [[ $run =~ ^[1-9][0-9]*$ && $digest =~ ^[a-f0-9]{64}$ ]]
+          [[ $run =~ ^[1-9][0-9]*$ && $mac_digest =~ ^[a-f0-9]{64}$ && $phone_digest =~ ^[a-f0-9]{64}$ ]]
 
           # Only accept a successful push build from this fork and branch.
           gh api "$repo/actions/runs/$run" > run.json
@@ -47,14 +49,19 @@ jobs:
                    .head_branch == "tailscale-private" and .conclusion == "success" and
                    .path == ".github/workflows/tailscale-mac.yml") | .head_sha' run.json)
           [[ $sha =~ ^[a-f0-9]{40}$ ]]
-          artifact=$(gh api "$repo/actions/runs/$run/artifacts" | jq -er \
-            --arg file "$file" --arg sha "$sha" --arg digest "sha256:$digest" '
-            [.artifacts[] | select(.name == $file and .expired == false and
-             .workflow_run.head_sha == $sha and .digest == $digest)] |
-            select(length == 1) | .[0].id')
-          [[ $artifact =~ ^[1-9][0-9]*$ ]]
-          gh api "$repo/actions/artifacts/$artifact/zip" > "$file"
-          printf '%s  %s\n' "$digest" "$file" > SHA256SUMS.txt
+          gh api "$repo/actions/runs/$run/artifacts" > artifacts.json
+          fetch_build() {
+            local file="$1" digest="$2" artifact
+            artifact=$(jq -er --arg file "$file" --arg sha "$sha" --arg digest "sha256:$digest" '
+              [.artifacts[] | select(.name == $file and .expired == false and
+               .workflow_run.head_sha == $sha and .digest == $digest)] |
+              select(length == 1) | .[0].id' artifacts.json)
+            [[ $artifact =~ ^[1-9][0-9]*$ ]]
+            gh api "$repo/actions/artifacts/$artifact/zip" > "$file"
+            printf '%s  %s\n' "$digest" "$file" >> SHA256SUMS.txt
+          }
+          fetch_build "$mac" "$mac_digest"
+          fetch_build "$phone" "$phone_digest"
           sha256sum --check SHA256SUMS.txt
 
           # A pre-existing tag could point at a different source commit.
@@ -63,16 +70,22 @@ jobs:
           cat > notes.md <<EOF
           **Personal development build for Apple silicon, macOS 14 or later.** Ad hoc signed, without Apple notarization.
 
-          Under **Assets**, download **$file**. Unzip it and move Pocketdive.app to Applications. Open the menu bar app, select your Tailscale device and display, then scan the pairing code.
+          Under **Assets**, download **$mac**. Unzip it and move Pocketdive.app to Applications. Open the menu bar app, select your Tailscale device and display, then scan the pairing code.
 
-          [Setup and permissions]($url/blob/$sha/README.md#set-up-once) · [Pairing and security]($url/blob/$sha/TAILSCALE.md) · [Mac build and tests]($url/actions/runs/$run)
+          **iPhone app (iOS 18+).** Open the [installation guide]($url/blob/$sha/iOS/README.md) to sign and run the PocketdiveTailscale target in Xcode. The attached **$phone** is an unsigned device build. It requires your own provisioning and signing.
+
+          Scan in the iPhone app to pair once and reconnect on reopening, or use Camera for a browser session. Leaving either viewer pauses sharing. Reconnecting keeps the microphone and camera off. End session on your Mac revokes both the connection and permission to reconnect.
+
+          [Setup and permissions]($url/blob/$sha/README.md#set-up-once) · [Pairing and security]($url/blob/$sha/TAILSCALE.md) · [Mac and iPhone tests]($url/actions/runs/$run)
 
           Tests used simulated devices. Check your real display, microphone and Tailscale connection before relying on them.
 
-          SHA-256 \`$digest\`
+          Mac SHA-256 \`$mac_digest\`
+
+          iPhone SHA-256 \`$phone_digest\`
 
           [Corresponding source under GPL-3.0-only]($url/tree/$sha) · [Source ZIP]($url/archive/refs/tags/$tag.zip)
           EOF
-          gh release create "$tag" "$file" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+          gh release create "$tag" "$mac" "$phone" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
             --target "$sha" --latest --title "Pocketdive for Tailscale ${tag#tailscale-v} · Personal build" \
             --notes-file notes.md

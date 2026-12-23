@@ -10,7 +10,7 @@ The Mac menu in this fork uses **Tailscale Serve only**. The upstream download, 
 2. Under **Assets**, download [Pocketdive-Tailscale-arm64.zip](https://github.com/dibstern/Pocketdive/releases/latest/download/Pocketdive-Tailscale-arm64.zip). To verify the file before opening it, compare `shasum -a 256 ~/Downloads/Pocketdive-Tailscale-arm64.zip` with the SHA-256 in the release notes.
 3. Quit any previous copy. Unzip the download, drag **Pocketdive.app** into Applications and open it. The development build is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple’s guidance](https://support.apple.com/en-au/guide/mac-help/mh40617/mac) and only allow this app if you trust this build. Keep Gatekeeper enabled.
 
-The app includes the phone interface and host. You can skip the build scripts entirely.
+The Mac app includes the phone interface and host. Scan with Camera for the browser, or [install the iPhone app](iOS/README.md) for automatic reconnection after quitting. The iPhone release is unsigned and needs your own Apple signing. Both clients use the same private viewer. Only one can pair at a time.
 
 ## Set up once
 
@@ -22,18 +22,19 @@ The app includes the phone interface and host. You can skip the build scripts en
 
 1. Click the parachute in the Mac menu bar. Under **Tailscale device**, choose your phone by name. The list shows each eligible device’s operating system and online status. Use **Refresh** after connecting a missing device. You can select a sleeping phone and wake it before scanning. Grant **Screen Recording** and choose one display. Keep passwords, notifications and confidential windows off it.
 2. **Allow phone microphone** and **Sync Skydive’s mic** start on. Voice uses BlackHole 2ch. If prompted, review the terms, install the driver and restart. Sync also requires Skydive and Accessibility. To skip voice setup, switch off **Allow phone microphone**. The camera starts blocked unless you enable **Allow phone camera**.
-3. Select **Show pairing code** and scan it in person. Check the phone is opening your Mac’s HTTPS name ending in `.ts.net:9443`. The invitation expires within two minutes. Type the six digits from your phone into the Mac menu and click **Connect my phone**. You have one attempt and up to one minute within that window. Dismissing the menu cancels an unfinished pairing.
+3. Select **Show pairing code** and scan it in person with Camera for Safari or **Scan pairing code** inside Pocketdive for iPhone. Check the phone is opening your Mac’s HTTPS name ending in `.ts.net:9443`. The invitation expires within two minutes. Type the six digits from your phone into the Mac menu and click **Connect my phone**. You have one attempt and up to one minute within that window. Dismissing the menu cancels an unfinished pairing.
 4. Tap **Connect with mic on** and allow microphone access, or **Stay muted**. The phone must explicitly start capture. With sync enabled, wait for Skydive to indicate it is listening. A spoken instruction can act through your signed-in accounts. Other Mac apps using the same input may hear the phone.
 
 | What you want | Control |
 | --- | --- |
-| Temporarily mute or resume | Tap **Mute** or **Unmute** on your phone. **Stop listening** can retry the Skydive mute check. |
+| Temporarily mute or resume | When mic sync is on, green **Start listening** turns on the phone microphone and starts Skydive. **Stop listening** mutes the phone and checks Skydive. **Retry stop** means the Mac could not confirm a mute. You can also tap **Mute** or **Unmute**. |
 | Block phone audio for the rest of this pairing | Choose **Turn off voice for this session** on the Mac. Viewing continues. Only a new pairing can grant voice again. |
 | Show the phone camera | Allow it on the Mac before pairing, then tap **Camera** on the phone. Tap again to stop. |
-| End access | Choose **End session** on the Mac or **Close** on the connected phone. If the phone is offline, end it on the Mac. |
+| Pause sharing | Leave the iPhone app, tap **Disconnect** or switch away from the browser tab. Return to the app or same tab to reconnect. |
+| End access | Choose **End session** on the Mac, **Help → End pairing** in the connected iPhone app or **Close** in the browser. If the phone is offline, end it on the Mac. |
 | Start fresh or switch devices | End the session. Click **Review access** or reopen the menu, choose a device, check the display and permissions, then select **Show pairing code**. Each new pairing defaults to voice enabled and camera blocked. |
 
-**An approved pairing has no time limit.** Keep the same phone tab open. If the connection drops, capture pauses and the tab can reconnect. Microphone and camera stay off after interruption. A reload, closed tab or discarded browser page loses the in-memory key. End any waiting session on the Mac and scan again. Locking the Mac, switching Mac users, sleep, quitting or losing the selected display revokes the session.
+**An approved pairing has no time limit.** In the app, reopen Pocketdive to reconnect with your device key, even after quitting. In Safari, keep the same tab open. A reload, closed tab or discarded page loses its in-memory key. After a disconnect or interruption, the microphone and camera stay off. To switch between the app and browser, end the waiting session on your Mac and scan again. Locking the Mac, switching Mac users, sleep, quitting or losing the selected display revokes the session.
 
 Mute stops the phone audio path. It cannot undo an action already taken by Skydive. Check the Mac’s input and Skydive’s microphone after stopping, especially if the phone reports an uncertain mute.
 

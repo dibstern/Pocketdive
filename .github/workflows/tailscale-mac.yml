@@ -4,6 +4,7 @@ name: Pocketdive for Tailscale
 on:
   push:
     branches: [tailscale-private]
+    paths-ignore: [.github/tailscale-release.json]
   workflow_dispatch:
 
 permissions:
@@ -89,16 +90,30 @@ jobs:
           ditto "$app" "$RUNNER_TEMP/Payload/PocketdiveTailscale.app"
           ditto -c -k --keepParent --norsrc "$RUNNER_TEMP/Payload" Pocketdive-iPhone-unsigned.ipa
           shasum -a 256 Pocketdive-iPhone-unsigned.ipa >> "$GITHUB_STEP_SUMMARY"
-      - name: Run simulated device-key and lifecycle checks
+      - name: Start an iPhone simulator
+        timeout-minutes: 3
         run: |
           phone=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
-          print(next(d["udid"] for os, group in devices.items() if "iOS-" in os and int(os.split("iOS-")[1].split("-")[0]) >= 18 for d in group if d["name"].startswith("iPhone")))')
-          xcrun simctl bootstatus "$phone" -b
+          candidates = [(tuple(map(int, os.split("iOS-")[1].split("-")[:2])), d["udid"])
+                        for os, group in devices.items() if "iOS-" in os
+                        for d in group if d["name"].startswith("iPhone")]
+          version, phone = max(candidates)
+          assert version[0] >= 18
+          print(phone)')
+          echo "phone=$phone" >> "$GITHUB_ENV"
+          xcrun simctl boot "$phone"
+      - name: Build the simulator target
+        timeout-minutes: 7
+        run: |
           xcodebuild -quiet -project Pocketdive.xcodeproj -scheme PocketdiveTailscale \
             -configuration Debug -destination "platform=iOS Simulator,id=$phone" \
             -derivedDataPath "$RUNNER_TEMP/sim" build
+      - name: Run simulated device-key and lifecycle checks
+        timeout-minutes: 6
+        run: |
+          xcrun simctl bootstatus "$phone"
           xcrun simctl install "$phone" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/PocketdiveTailscale.app"
           bundle=local.pocketdive.tailscale
           data=$(xcrun simctl get_app_container "$phone" "$bundle" data)

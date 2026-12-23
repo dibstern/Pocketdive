@@ -87,6 +87,9 @@ export class PrivateSession extends MediaSession {
         }
         this.failures = 0
         this.approved = true
+        // The phone may have gone into the background while the user was
+        // entering the code on the Mac. Don't request even the first frame.
+        if (document.hidden) return this.suspend()
         this.offerMic = initial && voice
         this.cameraAllowed = camera === true
         this.patch({
