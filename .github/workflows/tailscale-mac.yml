@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Pocketdive for Tailscale
+
+on:
+  push:
+    branches: [tailscale-private]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tailscale-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: Test and package for Apple silicon
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: Host/go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check source and Swift types
+        run: |
+          test "$(uname -m)" = arm64
+          python3 -m unittest discover -s scripts
+          python3 scripts/source.py
+          plutil -lint Mac/Info.plist
+          xcrun swiftc -typecheck -target arm64-apple-macos14 Mac/*.swift
+      - name: Build and run native self-tests with simulated devices
+        run: bash setup-mac.sh
+      - name: Test the phone client
+        working-directory: Web
+        run: |
+          npx --no-install playwright install chromium
+          npm run test:private
+      - name: Run Go race tests and browser integration
+        working-directory: Host
+        run: POCKETDIVE_TEST_BROWSER=1 go test -count=1 -race ./...
+      - name: Verify the downloadable application
+        run: |
+          cp dist/release.*/Pocketdive-Mac.zip Pocketdive-Tailscale-arm64.zip
+          ditto -x -k Pocketdive-Tailscale-arm64.zip "$RUNNER_TEMP/extracted"
+          app="$RUNNER_TEMP/extracted/Pocketdive.app"
+          codesign --verify --strict --deep "$app"
+          bash Mac/verify-target.sh "$app/Contents/MacOS/Pocketdive" "$app/Contents/Helpers/pocketdive-host"
+          "$app/Contents/MacOS/Pocketdive" --self-test
+          shasum -a 256 Pocketdive-Tailscale-arm64.zip >> "$GITHUB_STEP_SUMMARY"
+          git diff --exit-code
+      - name: Upload verified development build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: Pocketdive-Tailscale-arm64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
