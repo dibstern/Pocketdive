@@ -1,6 +1,6 @@
 {
-  "tag": "tailscale-v0.5.3-2",
-  "run_id": 51303661737,
-  "sha256": "e21f5f4488eac5fa036c84ee4b012d746d7cdead4f79dcf129cadc935e175d90",
-  "iphone_sha256": "6b45d0f07774c431bbd07e5b7ab46cf649f43da299f76eac21e6f9a20a6c7ece"
+  "tag": "tailscale-v0.5.3-3",
+  "run_id": 51310125836,
+  "sha256": "f86e1d52a658d1e05eed87db587711e380fbbdea55b94bdb4fb4343747150912",
+  "iphone_sha256": "79972be17f26f5667ab91f2ab97018d52f59fdbe989b1b1a2e8e5fff47d80be9"
 }
