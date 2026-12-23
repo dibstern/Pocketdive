@@ -7,13 +7,31 @@ import { readFileSync, readdirSync } from "node:fs"
 import { setTimeout as wait } from "node:timers/promises"
 import { chromium } from "playwright"
 
+// The shared bundle allows exactly the installed /app viewer's database.
+// private-ios and private-home also guard against any access outside that mode.
+let homeStorage = 0
 for (const file of readdirSync("dist-private/assets").filter((path) => path.endsWith(".js"))) {
+  const code = readFileSync("dist-private/assets/" + file, "utf8")
   assert(
-    !/pocketdive\.ai|\/api\/pair|stun:|RTCPeerConnection|sessionStorage|localStorage|indexedDB/i.test(
-      readFileSync("dist-private/assets/" + file, "utf8"),
-    ),
+    !/pocketdive\.ai|\/api\/pair|stun:|RTCPeerConnection|sessionStorage|localStorage/i.test(code),
     "Unexpected hosted pairing or storage code",
   )
+  const other = code.replace(/indexedDB\.open\((["'`])pocketdive\1,\s*1\)/g, () => {
+    homeStorage++
+    return ""
+  })
+  assert(!/indexedDB/i.test(other), "Unexpected IndexedDB access")
+}
+assert.equal(homeStorage, 1)
+for (const source of [
+  "private.tsx",
+  "privateSession.ts",
+  "challenge.ts",
+  "pocket.ts",
+  "media.ts",
+  "Live.tsx",
+]) {
+  assert(!/indexedDB/i.test(readFileSync("src/" + source, "utf8")), "Keep device storage in home.ts")
 }
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,

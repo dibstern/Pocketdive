@@ -159,7 +159,13 @@ struct Panel: View {
           Text(display.name).tag(display.id)
         }
       }
-      detail("The paired iPhone app or browser tab can reconnect until you end the session, lock the Mac, let it sleep or quit.")
+      Picker("Pair using", selection: $m.homeScreen) {
+        Text("Browser / iOS").tag(false)
+        Text("Home Screen").tag(true)
+      }.pickerStyle(.segmented).labelsHidden()
+      detail(m.homeScreen
+        ? "Add Pocketdive from Safari. Reopen its icon to reconnect without renewing an app signature."
+        : "Scan with Camera for a browser tab or use the Pocketdive iPhone app.")
       setting("Allow phone microphone", "Send audio to BlackHole when unmuted. Apps using it can hear you.", $m.allowVoice)
       if m.allowVoice && m.driver {
         setting("Sync Skydive’s mic", "Switch Mac input and control Skydive when you unmute. Spoken commands can operate your Mac.", $m.autoListen)
@@ -239,13 +245,22 @@ struct Panel: View {
   private var pairing: some View {
     VStack(spacing: 11) {
       if let device = m.selectedDevice {
-        Text(m.pairing ? "Connecting to \(device.name)…" : "Scan with \(device.name)")
+        Text(m.pairing ? "Connecting to \(device.name)…" : "Pair \(device.name)")
           .font(.system(size: 18, weight: .semibold))
       }
       if let qr = m.qr {
         code(qr)
         if let host = m.config?.host { detail("Check the link opens \(host) on port 9443.") }
-        detail("Scan in the Pocketdive iPhone app or use your phone’s camera to open the browser. The code expires in two minutes. Keep it private.")
+        if let digits = m.homeCode {
+          detail("First time only, scan with Camera and open in Safari. Choose Share → Add to Home Screen.")
+          detail("Open the icon and enter this code within two minutes.")
+          Text(verbatim: "\(digits.prefix(4)) \(digits.suffix(4))")
+            .font(.system(size: 22, weight: .semibold, design: .monospaced))
+            .accessibilityLabel("One-time code")
+            .accessibilityValue(Text(verbatim: digits.map { String($0) }.joined(separator: " ")))
+        } else {
+          detail("Scan in the Pocketdive iPhone app or use your phone’s camera to open the browser. The code expires in two minutes. Keep it private.")
+        }
       } else {
         ProgressView().frame(height: 74)
         detail(m.pairing ? "Keep this menu open until your screen appears." : "Creating a private connection…")
@@ -259,7 +274,9 @@ struct Panel: View {
       heading(m.recovering ? "Waiting for your phone" : "Sharing over Tailscale", "iphone.gen3")
       if let device = m.selectedDevice { detail("Paired device · \(device.name)") }
       if m.recovering {
-        detail("Sharing is paused. Reopen Pocketdive or return to the same browser tab to reconnect with mic and camera off. End session revokes the pairing.")
+        detail(m.homeScreen
+          ? "Sharing is paused. Open Pocketdive from the Home Screen to reconnect with mic and camera off. End session revokes the pairing."
+          : "Sharing is paused. Reopen Pocketdive or return to the same browser tab to reconnect with mic and camera off. End session revokes the pairing.")
       } else {
         detail("Your phone can see \(m.displayName). End the session to revoke access.")
       }
@@ -299,7 +316,8 @@ struct Panel: View {
     Label(title, systemImage: symbol).font(.system(size: 17, weight: .semibold))
   }
   private func code(_ qr: NSImage) -> some View {
-    Image(nsImage: qr).interpolation(.none).resizable().frame(width: 204, height: 204)
+    let size: CGFloat = m.homeScreen ? 150 : 204
+    return Image(nsImage: qr).interpolation(.none).resizable().frame(width: size, height: size)
       .padding(17).background(.white, in: .rect(cornerRadius: 17))
       .accessibilityLabel("Private pairing QR code")
   }

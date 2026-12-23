@@ -43,9 +43,11 @@ jobs:
       - name: Test the phone client
         working-directory: Web
         run: |
-          npx --no-install playwright install chromium
+          npx --no-install playwright install chromium webkit
           npm run test:private
           node tests/private-ios.mjs
+          node tests/private-home.mjs
+          node tests/private-home.mjs --webkit
       - name: Run Go race tests and browser integration
         working-directory: Host
         run: POCKETDIVE_TEST_BROWSER=1 go test -count=1 -race ./...

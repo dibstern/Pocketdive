@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import ReactDOM from "react-dom/client"
-import { LoaderCircle, Mic, QrCode, ShieldCheck, X } from "lucide-react"
+import { LoaderCircle, Mic, QrCode, ShieldCheck, Share, X } from "lucide-react"
 import "@fontsource-variable/dm-sans"
 import "./style.css"
 import { Brand } from "./Brand"
 import { Phone } from "./Live"
 import { PrivateSession } from "./privateSession"
 import { device } from "./challenge"
+import { homePage, standalone } from "./home"
 
+const app = device || standalone
 const link = new PrivateSession()
 link.start()
 
@@ -32,10 +34,10 @@ function Help({ close }: { close: () => void }) {
         </div>
         <h2>Private connection</h2>
         <p>You’re viewing your Mac over Tailscale. Pinch to zoom and drag to pan. Taps stay on your phone.</p>
-        {device ? (
+        {app ? (
           <p>
             Disconnect or leave the app to pause sharing. Reopen to reconnect with mic and camera off. End
-            pairing removes this iPhone’s access and requires a new scan.
+            pairing removes this iPhone’s access and requires fresh approval on your Mac.
           </p>
         ) : (
           <p>
@@ -51,13 +53,100 @@ function Help({ close }: { close: () => void }) {
           </p>
         )}
         {link.permissions.camera && <p>Tap Camera to show a live preview on your Mac. Tap again to stop.</p>}
-        {device && (
+        {app && (
           <button className="danger" onClick={() => link.end()}>
             End pairing
           </button>
         )}
       </div>
     </dialog>
+  )
+}
+
+function HomeSetup() {
+  const [code, setCode] = useState("")
+  if (!standalone)
+    return (
+      <>
+        <h2>Add to Home Screen</h2>
+        <p>
+          In Safari, tap{" "}
+          <strong>
+            <Share size={16} /> Share
+          </strong>{" "}
+          and choose <strong>Add to Home Screen</strong>. Scroll down if needed.
+        </p>
+        <p>
+          Leave <strong>Open as Web App</strong> on if shown. Tap <strong>Add</strong>, then open Pocketdive
+          from your Home Screen.
+        </p>
+        <p>
+          Keep the Mac menu open. If the code expires, get another one. You only need to add the icon once.
+        </p>
+      </>
+    )
+  return (
+    <>
+      <h2>Pair with your Mac</h2>
+      <p>
+        Choose <strong>Home Screen</strong> in the Pocketdive menu on your Mac. Enter the eight digits shown
+        there.
+      </p>
+      <p className="mac-name">{location.host}</p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          link.pair(code)
+        }}
+      >
+        <input
+          aria-label="Eight-digit pairing code"
+          className="digits install-code"
+          placeholder="00000000"
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          spellCheck={false}
+          value={code}
+          onChange={(event) => setCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 8))}
+        />
+        <button className="primary big" disabled={code.length !== 8} type="submit">
+          Pair
+        </button>
+      </form>
+      <p>You get one try. Keep the code private.</p>
+    </>
+  )
+}
+
+function HomeEnd({ message }: { message: string }) {
+  const [removed, setRemoved] = useState<boolean | undefined>(link.removingKey ? undefined : true)
+  useEffect(() => {
+    void link.removingKey?.then(setRemoved)
+  }, [])
+  return (
+    <>
+      <h2>{link.paused ? "Disconnected" : "Session closed"}</h2>
+      {link.paused ? (
+        <p>Sharing is paused. Reconnect with your microphone and camera off.</p>
+      ) : (
+        <>
+          <p>{message}</p>
+          {removed === false && (
+            <p role="alert">
+              This iPhone couldn’t erase its key. Select End session on the Mac now to revoke access.
+            </p>
+          )}
+          <p>
+            End any remaining session on your Mac. Choose Home Screen and show a fresh pairing code, then tap
+            below.
+          </p>
+        </>
+      )}
+      <button className="primary big" disabled={removed === undefined} onClick={() => location.reload()}>
+        {link.paused ? "Reconnect" : "Pair again"}
+      </button>
+    </>
   )
 }
 
@@ -72,12 +161,13 @@ function App() {
           link={link}
           s={s}
           permissions={link.permissions}
-          disconnect={device ? link.disconnect : undefined}
+          disconnect={app ? link.disconnect : undefined}
           show={() => show(true)}
         />
         {help && <Help close={() => show(false)} />}
       </>
     )
+  const setup = homePage && s.phase === "waiting"
   const ended = s.phase === "ended"
   const check = s.phase === "check"
   const retry = s.phase === "reconnecting"
@@ -89,7 +179,11 @@ function App() {
       <section className="hero">
         <div className="paper match">
           <div className="badge">{ended ? <QrCode /> : live ? <Mic /> : <ShieldCheck />}</div>
-          {ended ? (
+          {setup ? (
+            <HomeSetup />
+          ) : ended && standalone ? (
+            <HomeEnd message={s.message} />
+          ) : ended ? (
             <>
               <h2>Session closed</h2>
               <p>{s.message}</p>
@@ -130,12 +224,12 @@ function App() {
               </div>
             </>
           )}
-          {!ended && (
+          {!setup && !ended && (
             <button
               className="minor"
-              onClick={() => (device && (retry || live) ? link.disconnect() : link.end())}
+              onClick={() => (app && (retry || live) ? link.disconnect() : link.end())}
             >
-              {retry || live ? (device ? "Disconnect" : "Close") : "Cancel"}
+              {retry || live ? (app ? "Disconnect" : "Close") : "Cancel"}
             </button>
           )}
         </div>

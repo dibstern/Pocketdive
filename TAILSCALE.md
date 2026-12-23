@@ -16,14 +16,24 @@ Tailscale terminates HTTPS on the Mac. Its network may use encrypted relays. Oth
 
 The design borrows the separation of pairing, authenticated sessions and single-use connection credentials from T3 Code. This is a Pocketdive protocol and does not implement OAuth or DPoP.
 
-1. The Mac creates a 256-bit invitation and puts it only in the QR URL fragment. Safari removes the fragment from the address bar and creates a fresh non-exportable Web Crypto P-256 private key in memory. The iPhone app reads the fragment in its native scanner and creates a Secure Enclave key. Both clients send the invitation, public point and signature in the first encrypted WebSocket message. The invitation can be used once within a two-minute handshake.
-2. The Mac issues a six-digit challenge to that phone. It accepts a single local answer for up to 60 seconds and requires an acknowledgement that the menu actually closed before granting access. The Mac retains the approved public key in memory. A local pipe closure revokes the grant. The phone stores no reusable bearer token, cookie or key in persistent browser storage.
+1. In Browser / iOS mode the Mac creates a 256-bit invitation and puts it only in the QR URL fragment. In Home Screen mode a separate one-use exchange below issues the same kind of invitation. Safari removes the fragment from the address bar and creates a fresh non-exportable Web Crypto P-256 private key in memory. The iPhone app reads the fragment in its native scanner and creates a Secure Enclave key. All three clients send the invitation, public point and signature in the first encrypted WebSocket message. The invitation can be used once within a two-minute handshake.
+2. The Mac issues a six-digit challenge to that phone. It accepts a single local answer for up to 60 seconds and requires an acknowledgement that the menu actually closed before granting access. The Mac retains the approved public key in memory. A local pipe closure revokes the grant. No client saves a reusable bearer token or pairing code. Only the installed Home Screen viewer uses persistent web storage.
 3. After a network interruption or when returning, the app or the same browser tab requests a fresh challenge from `POST /ticket`. The challenge is a 256-bit nonce valid for 15 seconds and one redemption attempt. Its signature covers the protocol version, HTTPS origin, action and challenge. The helper accepts one live connection, verifies the proof and rechecks the Tailscale device selection. A valid proof cannot add displays, enable camera or reverse a Mac voice revocation.
-4. **Close** in the browser and **Help → End pairing** in the iPhone app send an authenticated socket message. In the browser a separate signed `close` challenge allows best-effort revocation over HTTPS during reconnection. Each challenge is specific to its action. Offline Close drops the local key but might leave the Mac waiting. The Mac’s **End session** is authoritative even during an outage.
+4. **Close** in the browser and **Help → End pairing** in either installed app send an authenticated socket message. In the browser a separate signed `close` challenge allows best-effort revocation over HTTPS during reconnection. Each challenge is specific to its action. Offline Close drops the local key but might leave the Mac waiting. The Mac’s **End session** is authoritative even during an outage.
 
 An idle network connection is dropped after roughly 20 seconds without control traffic. A microphone stall mutes audio after roughly two seconds. Neither timeout expires the pairing. A healthy session can continue indefinitely. While sharing or waiting for the paired phone, the menu asks macOS to prevent idle system sleep. It never unlocks the Mac.
 
-## iPhone app
+## Home Screen app
+
+The Mac enables the stable `/app` address and its manifest and icon only when you choose Home Screen. The address contains no credentials. In Safari the page shows installation instructions. In a standalone window it offers to pair or reconnect. Display mode is a user interface choice. Security depends on the host checks, codes and keys.
+
+A cryptographically random eight-digit code appears only in the Mac menu. The selected phone submits it once over same-origin HTTPS to `POST /install`. An incorrect submission ends the attempt. A successful response carries a fresh 256-bit invitation to the WebSocket handshake. The separate six-digit confirmation on the Mac is still required. The two-minute deadline covers both steps.
+
+Only after approval does the installed web app save its non-exportable Web Crypto P-256 signing key in IndexedDB. iOS can clear this data and require another pairing. The key lacks the native app’s Secure Enclave protection. Trust the Mac and all code served from this exact origin. A malicious script there could use the stored key to sign a challenge while the Mac still accepts that pairing. No service worker caches a copy of the viewer. The icon requires a live Mac and Tailscale. The Mac can revoke the key even if it remains stored on an offline phone.
+
+Leaving the web app drops the media tracks and socket. Reopening signs a new challenge. **Disconnect** keeps the key. **Help → End pairing** requests revocation and removes the local key. During an outage, choose **End session** on the Mac as well. A fresh Mac pairing discards the stale key when no approved session exists.
+
+## Native iPhone app
 
 The native scanner accepts only a canonical HTTPS invitation for one Mac under `.ts.net` on port 9443. Confirm the Mac’s displayed address before proceeding. The fresh, nonpersistent WebKit view loads only the root page over system-trusted TLS. It rejects redirects, new windows, other origins, frames and unexpected documents. A response header identifies the supported viewer version. The header is a compatibility check. Authentication relies on TLS, Tailscale device checks, local approval and challenge signatures.
 
@@ -37,13 +47,13 @@ Run these checks from this checkout. The browser tests use fake devices. The int
 
 ```sh
 (cd Web && npm ci --ignore-scripts && npm run build && npm run build:private)
-(cd Web && npx --no-install playwright install chromium && npm run test:private && node tests/private-ios.mjs)
+(cd Web && npx --no-install playwright install chromium webkit && npm run test:private && node tests/private-ios.mjs && node tests/private-home.mjs && node tests/private-home.mjs --webkit)
 (cd Host && POCKETDIVE_TEST_BROWSER=1 go test -race -count=1 ./... && go vet ./...)
 python3 -m unittest discover -s scripts
 bash setup-mac.sh
 ```
 
-The final step requires an Apple silicon Mac. The [Apple workflow](.github/workflows/tailscale-mac.yml) separately builds the device target and exercises the app on an iPhone simulator. A software key in the simulator tests the signature format, restore and revocation. Browser tests use a simulated WebKit bridge. Only a physical phone can verify the Secure Enclave, Keychain, real media prompts and scanner. To use an existing test Chromium, set `CHROMIUM_PATH` to the browser binary for both browser tests. Leave port 9443 free for the integration test. Keep live QR codes, keys and device details out of test logs.
+The final step requires an Apple silicon Mac. The [Apple workflow](.github/workflows/tailscale-mac.yml) separately builds the device target and exercises the app on an iPhone simulator. A software key in the simulator tests the signature format, restore and revocation. The native viewer test uses a simulated WebKit bridge. The Home Screen tests simulate standalone mode in Chromium and WebKit. Only a physical phone can verify the Secure Enclave, Keychain, real media prompts, scanner, Home Screen installation and iOS suspension. To use an existing test Chromium, set `CHROMIUM_PATH` to the browser binary for both browser tests. Leave port 9443 free for the integration test. Keep live QR codes, keys and device details out of test logs.
 
 Before relying on a real session, check the following with a non-sensitive display.
 

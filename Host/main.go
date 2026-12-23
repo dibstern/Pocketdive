@@ -114,6 +114,7 @@ func main() {
 	local := flag.Bool("local-pair", false, "Use the localhost signaling endpoint in demo mode only")
 	displays := flag.String("displays", "0", "Approved display IDs from the Mac menu")
 	tail := flag.Bool("tailscale", false, "One approved phone over private Tailscale Serve")
+	homeScreen := flag.Bool("home-screen", false, "Pair the installed Home Screen web app over Tailscale")
 	listDevices := flag.Bool("list-devices", false, "List eligible Tailscale devices for the Mac menu as JSON")
 	phoneID := flag.String("phone-id", "", "Selected Tailscale node ID")
 	expectedHost := flag.String("expected-host", "", "Selected Mac Tailscale DNS name")
@@ -133,15 +134,15 @@ func main() {
 		check(json.NewEncoder(os.Stdout).Encode(devices))
 		return
 	}
-	if !*tail && (*phoneID != "" || *expectedHost != "") {
-		log.Fatal("Device selection requires -tailscale")
+	if !*tail && (*phoneID != "" || *expectedHost != "" || *homeScreen) {
+		log.Fatal("Device selection and Home Screen pairing require -tailscale")
 	}
 	if *tail {
 		if !panel || *phoneID == "" || *expectedHost == "" || flag.NArg() != 0 || *pocket || *webVoice || *demo || *local || *viewOnly || *address != "" || *pair || *reset {
 			emit("error", "tailscale")
 			return
 		}
-		if err := runTail(*phoneID, *expectedHost, *displays, *allowVoice, *allowCamera, *syncVoice); err != nil {
+		if err := runTail(*phoneID, *expectedHost, *displays, *allowVoice, *allowCamera, *syncVoice, *homeScreen); err != nil {
 			if errors.Is(err, pairingFailed) {
 				emit("error", "pair")
 			} else {

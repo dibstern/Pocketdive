@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Only the public point and one-use proofs leave the tab. The private key
-// cannot be exported and is never copied to any persistent browser store.
+// cannot be exported. Only a Home Screen install retains it across launches.
 function encode(data: ArrayBuffer) {
   return btoa(String.fromCharCode(...new Uint8Array(data)))
     .replaceAll("+", "-")

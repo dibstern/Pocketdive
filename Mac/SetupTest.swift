@@ -54,7 +54,10 @@ import SwiftUI
     sample.selectedDeviceID = "node1"
     sample.updateDevices(config)
     let flags = ["-panel", "-tailscale", "-phone-id", "node1", "-expected-host", config.host, "-displays"]
-    guard sample.sessionArguments == flags + ["10"] else { return false }
+    guard !sample.homeScreen, sample.sessionArguments == flags + ["10"], testHomeScreen(config) else { return false }
+    sample.homeScreen = true
+    guard sample.sessionArguments == flags + ["10", "-home-screen"] else { return false }
+    sample.homeScreen = false
     sample.selectedDisplay = 99
     guard sample.sessionArguments == nil else { return false }
     sample.selectedDisplay = 11
@@ -162,6 +165,50 @@ import SwiftUI
       }
     }
     return true
+  }
+
+  private func testHomeScreen(_ config: TailscaleConfig) -> Bool {
+    let sample = Model()
+    sample.testMode = true
+    let url = "https://mac.example.ts.net:9443/app"
+    func begin(_ home: Bool = true) {
+      sample.popoverOpen = true
+      sample.pocket = true
+      sample.updateDevices(config)
+      sample.selectedDeviceID = "node1"
+      sample.homeScreen = home
+    }
+    for bad in ["1234567", "123456789", "1234567a", "１２３４５６７８"] {
+      begin()
+      sample.event("home-code " + bad)
+      guard !sample.pocket, sample.homeCode == nil else { return false }
+    }
+    begin(false)
+    sample.event("home-code 00123456")
+    guard !sample.pocket, sample.homeCode == nil else { return false }
+    begin()
+    sample.event("pocket " + url)
+    guard !sample.pocket, sample.qr == nil else { return false }
+    for bad in [url + "/", url + "#tail=test", url + "?code=test",
+                "https://other.example.ts.net:9443/app", "http://mac.example.ts.net:9443/app"] {
+      begin()
+      sample.event("home-code 00123456")
+      sample.event("pocket " + bad)
+      guard !sample.pocket, sample.homeCode == nil, sample.qr == nil else { return false }
+    }
+    begin()
+    sample.event("home-code 00123456")
+    sample.event("pocket " + url)
+    guard sample.qr != nil, sample.homeCode == "00123456", !sample.canApprove else { return false }
+    sample.event("pairing 1")
+    sample.event("verify phone")
+    guard sample.qr == nil, sample.homeCode == nil, sample.verifyingPhone else { return false }
+    sample.phoneDigits = "00123456"
+    guard !sample.canApprove else { return false }
+    sample.phoneDigits = "001234"
+    guard sample.canApprove else { return false }
+    sample.dismissed()
+    return !sample.homeScreen && sample.homeCode == nil && sample.phoneDigits.isEmpty
   }
 
   private func testCodeEntry() -> Bool {

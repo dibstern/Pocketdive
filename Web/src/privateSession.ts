@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { device, enroll, resume, revoke } from "./challenge"
+import { homePage, install, pairingKey, standalone } from "./home"
 import { init, MediaSession, stopped } from "./media"
 import { Pocket, type PocketChannel } from "./pocket"
 
@@ -38,6 +39,8 @@ export class PrivateSession extends MediaSession {
   private approved = false
   private attempt?: AbortController
   offerMic = false
+  paused = false
+  removingKey?: Promise<boolean>
 
   constructor() {
     super(true)
@@ -85,6 +88,11 @@ export class PrivateSession extends MediaSession {
           // Save only after the host has verified the local six-digit answer.
           void device.postMessage({ action: "approved" }).catch(() => this.end("Couldn't save pairing."))
         }
+        if (standalone && initial) {
+          // iOS may still evict storage. A lost key requires fresh Mac approval.
+          void navigator.storage?.persist?.().catch(() => {})
+          void pairingKey(this.key!).catch(() => this.end("Couldn’t save the pairing on this iPhone."))
+        }
         this.failures = 0
         this.approved = true
         // The phone may have gone into the background while the user was
@@ -117,30 +125,79 @@ export class PrivateSession extends MediaSession {
 
   start() {
     const key = /^#tail=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1]
+    const invalidHome = homePage && (device || location.hash || location.search)
     history.replaceState(null, "", location.pathname)
     if (
-      (!key && !device) ||
+      invalidHome ||
+      (!homePage && !key && !device) ||
       (device && key) ||
       location.protocol !== "https:" ||
       !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(location.hostname) ||
       location.port !== "9443"
     )
       return this.end("Open the private link from your Mac.")
+    if (homePage && !standalone) return this.patch({ phase: "waiting" })
     this.patch({ phase: "connecting" })
     window.addEventListener("online", this.visible)
     window.addEventListener("offline", this.interrupted)
     window.addEventListener("pagehide", this.exit)
     if (device) window.addEventListener("pocketdive-suspend", this.suspend)
     document.addEventListener("visibilitychange", this.visible)
-    void this.connect(key)
+    if (standalone) void this.restore()
+    else void this.connect(key)
   }
-  private async connect(invitation?: string) {
+  private async restore() {
+    try {
+      const key = await pairingKey()
+      if (this.closed) return
+      if (!key) return this.patch({ phase: "waiting" })
+      if (
+        !(key instanceof CryptoKey) ||
+        key.type !== "private" ||
+        key.extractable ||
+        key.algorithm.name !== "ECDSA" ||
+        (key.algorithm as EcKeyAlgorithm).namedCurve !== "P-256" ||
+        !key.usages.includes("sign")
+      ) {
+        return this.replacePairing()
+      }
+      this.key = key
+      this.approved = true
+      this.patch({ phase: "reconnecting" })
+      this.retry()
+    } catch {
+      this.end("Can’t open pairing storage. Check the website data settings on this iPhone.")
+    }
+  }
+  private async replacePairing() {
+    this.detach(false)
+    this.approved = false
+    this.key = undefined
+    this.offerMic = false
+    void this.activate?.release()
+    try {
+      await pairingKey(null)
+      this.patch({ ...init(true), phase: "waiting", microphone: undefined, camera: undefined })
+    } catch {
+      this.end("Couldn’t clear your previous pairing. End the session on your Mac.")
+    }
+  }
+  pair(code: string) {
+    if (this.closed || !standalone || this.state.phase !== "waiting" || !/^\d{8}$/.test(code)) return
+    this.patch({ phase: "connecting" })
+    void this.connect(undefined, code)
+  }
+  private async connect(invitation?: string, code?: string) {
     if (this.closed) return
     const { signal } = (this.attempt = new AbortController())
     clearTimeout(this.timer)
     this.timer = window.setTimeout(this.interrupted, 15000)
     try {
       let auth: string | null
+      if (code) {
+        invitation = await install(code, signal)
+        if (signal.aborted) return
+      }
       if (device && !this.approved) {
         auth = await device.postMessage({ action: "begin" })
         if (signal.aborted) return
@@ -162,7 +219,7 @@ export class PrivateSession extends MediaSession {
       } else {
         auth = await resume(device ?? this.key!, signal)
         if (signal.aborted) return
-        if (!auth) return this.remoteEnd()
+        if (!auth) return standalone ? this.replacePairing() : this.remoteEnd()
       }
       const socket = (this.socket = new WebSocket("wss://" + location.host + "/session"))
       socket.binaryType = "arraybuffer"
@@ -184,7 +241,9 @@ export class PrivateSession extends MediaSession {
       }
       socket.onerror = socket.onclose = this.interrupted
     } catch {
-      if (!signal.aborted) this.interrupted()
+      if (signal.aborted) return
+      if (code) return this.end("Couldn’t pair. Check Tailscale and get a fresh code on your Mac.")
+      this.interrupted()
     }
   }
   private visible = () => {
@@ -230,15 +289,21 @@ export class PrivateSession extends MediaSession {
   }
   // Closing the iOS viewer tears down media and the socket, while the Mac
   // keeps the approved public key. Browser approval lasts only for the tab.
-  private exit = () => (device ? this.suspend() : this.end())
+  private exit = () => (device || (standalone && this.approved) ? this.suspend() : this.end())
   disconnect = () => {
-    if (device && this.approved) this.finish("Disconnected.", false, true)
+    if ((device || standalone) && this.approved) this.finish("Disconnected.", false, true)
   }
   private remoteEnd = () => this.finish("Your Mac ended the session.", false)
   end = (message = "Sharing stopped.") => this.finish(message, true)
   private finish(message: string, notify: boolean, keepPairing = false) {
     if (this.closed) return
+    this.paused = keepPairing
     const revokeKey = notify && this.approved && this.key
+    if (standalone && !keepPairing && this.approved)
+      this.removingKey = pairingKey(null).then(
+        () => true,
+        () => false,
+      )
     this.key = undefined
     this.approved = false
     window.removeEventListener("pagehide", this.exit)

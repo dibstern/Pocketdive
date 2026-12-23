@@ -83,9 +83,13 @@ struct TailscaleConfig: Decodable, Sendable {
     return labels.count == 4 && labels.allSatisfy(Self.validLabel)
   }
 
-  func accepts(_ invitation: String) -> Bool {
+  func accepts(_ invitation: String, homeScreen: Bool) -> Bool {
+    guard validHost else { return false }
+    if homeScreen {
+      return invitation.utf8.elementsEqual("https://\(host):9443/app".utf8)
+    }
     let prefix = "https://\(host):9443/#tail="
-    guard validHost, invitation.utf8.starts(with: prefix.utf8) else { return false }
+    guard invitation.utf8.starts(with: prefix.utf8) else { return false }
     let key = invitation.utf8.dropFirst(prefix.utf8.count)
     return key.count == 43 && key.allSatisfy {
       (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95

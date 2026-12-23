@@ -5,8 +5,11 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/rand"
+	"crypto/subtle"
+	"fmt"
 	"io"
 	"io/fs"
+	"math/big"
 	"mime"
 	"net"
 	"net/http"
@@ -32,8 +35,8 @@ func tailSecret() string {
 	return b64.EncodeToString(key[:])
 }
 
-// One helper, one local approval, one active connection. The browser holds
-// its non-exportable proof key only in the live tab.
+// One helper, one local approval, one active connection. The Mac keeps
+// the approved public key only while this helper runs.
 type tailSession struct {
 	ctx                      context.Context
 	stop                     context.CancelFunc
@@ -41,16 +44,18 @@ type tailSession struct {
 	files                    fs.FS
 	display                  uint32
 	demo, allowVoice, camera bool
+	homeScreen               bool
 	voice                    *pocketVoice
 	approvals                <-chan string
 	armed                    <-chan struct{}
 	handshake                *time.Timer
 
 	connection sync.Mutex
+	homeCode   string // guarded by connection, cleared on the first attempt
 	grant      tailGrant
 }
 
-func runTail(phoneID, expectedHost, display string, allowVoice, camera, syncVoice bool) error {
+func runTail(phoneID, expectedHost, display string, allowVoice, camera, syncVoice, homeScreen bool) error {
 	id, err := strconv.ParseUint(display, 10, 32)
 	if err != nil || id == 0 {
 		return errTail
@@ -73,6 +78,13 @@ func runTail(phoneID, expectedHost, display string, allowVoice, camera, syncVoic
 	if _, err := fs.Stat(files, "index.html"); err != nil {
 		return errTail
 	}
+	if homeScreen {
+		for _, path := range []string{"home.html", "manifest.webmanifest", "apple-touch-icon.png"} {
+			if _, err := fs.Stat(files, path); err != nil {
+				return errTail
+			}
+		}
+	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return errTail
@@ -84,14 +96,26 @@ func runTail(phoneID, expectedHost, display string, allowVoice, camera, syncVoic
 	}
 	defer cleanup()
 	h := &tailSession{ctx: ctx, stop: stop, cfg: cfg, files: files, display: uint32(id), allowVoice: allowVoice, camera: camera,
-		approvals: approvals, armed: armed, voice: voice, grant: tailGrant{invite: tailSecret()}}
+		approvals: approvals, armed: armed, voice: voice, homeScreen: homeScreen}
 	// Only the initial handshake has an absolute deadline. No expiry or
 	// re-approval is imposed on an already approved tab after transport loss.
 	h.handshake = time.AfterFunc(2*time.Minute, stop)
 	defer h.handshake.Stop()
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16384}
 	defer srv.Close()
-	emit("pocket", "https://"+cfg.authority()+"/#tail="+h.grant.invite)
+	if homeScreen {
+		// iOS retains the Home Screen launch URL. Keep it free of credentials.
+		n, err := rand.Int(rand.Reader, big.NewInt(100_000_000))
+		if err != nil {
+			return errTail
+		}
+		h.homeCode = fmt.Sprintf("%08d", n.Int64())
+		emit("home-code", h.homeCode)
+		emit("pocket", "https://"+cfg.authority()+"/app")
+	} else {
+		h.grant.invite = tailSecret()
+		emit("pocket", "https://"+cfg.authority()+"/#tail="+h.grant.invite)
+	}
 	go func() { _ = srv.Serve(ln); stop() }()
 	<-ctx.Done()
 	// HTTP shutdown doesn't wait for hijacked sockets. Give the active loop
@@ -112,7 +136,8 @@ func oneHeader(r *http.Request, key, value string) bool {
 
 // Only trust identity headers on the loopback hop from Serve. The phone
 // must match both the selected node's address and the expected account.
-// Local processes can forge headers, so the QR and Mac check are mandatory.
+// Local processes can forge headers, so both an invitation and the separate
+// six-digit verification on the Mac are mandatory.
 func (c tailConfig) permits(r *http.Request) bool {
 	src, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil || !src.Addr().IsLoopback() || r.Host != c.authority() || len(r.Header.Values("Tailscale-Funnel-Request")) != 0 ||
@@ -130,6 +155,31 @@ func (c tailConfig) permits(r *http.Request) bool {
 
 var phoneAsset = regexp.MustCompile(`^assets/[A-Za-z0-9_.-]+[.](js|css|woff2|webp|svg|png)$`)
 
+// Exchange the Mac-only code for one invitation. Serializing with socket
+// authentication prevents a second exchange or a race with enrollment.
+func (h *tailSession) install(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8))
+	if !h.connection.TryLock() {
+		http.Error(w, "No invitation", http.StatusGone)
+		return
+	}
+	defer h.connection.Unlock()
+	code := h.homeCode
+	h.homeCode = ""
+	if code == "" || h.ctx.Err() != nil {
+		http.Error(w, "No invitation", http.StatusGone)
+		return
+	}
+	if err != nil || subtle.ConstantTimeCompare(data, []byte(code)) != 1 {
+		http.Error(w, "Pairing failed", http.StatusForbidden)
+		h.stop()
+		return
+	}
+	h.grant.invite = tailSecret()
+	w.Header().Set("Content-Type", "text/plain")
+	_, _ = io.WriteString(w, h.grant.invite)
+}
+
 func (h *tailSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	header := w.Header()
 	header.Set("Cache-Control", "no-store")
@@ -137,7 +187,11 @@ func (h *tailSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("X-Frame-Options", "DENY")
 	header.Set("Cross-Origin-Resource-Policy", "same-origin")
-	header.Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss://"+h.cfg.authority())
+	csp := "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss://" + h.cfg.authority()
+	if h.homeScreen {
+		csp += "; manifest-src 'self'"
+	}
+	header.Set("Content-Security-Policy", csp)
 	policy := func(allowed bool) string {
 		if allowed {
 			return "(self)"
@@ -149,6 +203,14 @@ func (h *tailSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	same := oneHeader(r, "Origin", origin)
 	if h.ctx.Err() != nil || !h.cfg.permits(r) || r.RequestURI != r.URL.Path || (!same && len(r.Header.Values("Origin")) > 0) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	if h.homeScreen && r.URL.Path == "/install" && r.Method == http.MethodPost {
+		if !same || !oneHeader(r, "Content-Type", "text/plain") {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		h.install(w, r)
 		return
 	}
 	if (r.URL.Path == "/ticket" || r.URL.Path == "/close") && r.Method == http.MethodPost && same {
@@ -193,10 +255,16 @@ func (h *tailSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/")
-	if path == "" {
+	switch {
+	case path == "" && !h.homeScreen:
 		path = "index.html"
 		header.Set("X-Pocketdive-Viewer", "1")
-	} else if !phoneAsset.MatchString(path) && path != "voice-worklet.js" && path != "mark.svg" && path != "sky.webp" && path != "license.txt" && path != "third-party.txt" {
+	case h.homeScreen && path == "app":
+		path = "home.html"
+	case h.homeScreen && path == "manifest.webmanifest":
+		header.Set("Content-Type", "application/manifest+json")
+	case h.homeScreen && path == "apple-touch-icon.png":
+	case !phoneAsset.MatchString(path) && path != "voice-worklet.js" && path != "mark.svg" && path != "sky.webp" && path != "license.txt" && path != "third-party.txt":
 		http.NotFound(w, r)
 		return
 	}
@@ -244,7 +312,7 @@ func (h *tailSession) socket(w http.ResponseWriter, r *http.Request) {
 	case len(fields) == 4 && fields[0] == "auth":
 		phone = h.bootstrap(fields[1], fields[2], fields[3])
 		if phone == nil {
-			if h.grant.invite == "" && h.grant.phone == nil {
+			if h.homeCode == "" && h.grant.invite == "" && h.grant.phone == nil {
 				h.stop()
 			}
 			_ = s.text("ended")

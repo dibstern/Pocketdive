@@ -23,7 +23,7 @@ cp ../Web/public/sky.webp "$c/Resources/"
 (cd ../Web && npm ci --ignore-scripts --no-audit --no-fund && npm run build:private)
 phone="$c/Resources/Phone"
 mkdir -p "$phone/assets"
-cp ../Web/dist-private/{index.html,mark.svg,voice-worklet.js,sky.webp,license.txt,third-party.txt} "$phone/"
+cp ../Web/dist-private/{index.html,home.html,manifest.webmanifest,apple-touch-icon.png,mark.svg,voice-worklet.js,sky.webp,license.txt,third-party.txt} "$phone/"
 cp ../Web/dist-private/assets/*.{js,css,woff2} "$phone/assets/"
 grep -q 'Pocketdive on Tailscale' "$phone/index.html"
 if grep -Eq 'pocketdive[.]ai|/api/pair|RTCPeerConnection|stun:|turns?:turn[.]' "$phone"/assets/*.js; then

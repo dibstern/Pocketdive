@@ -39,6 +39,7 @@ async function exercise(native) {
   let enrollment
   let resumes = 0
   page.on("pageerror", () => errors.push("page error"))
+  await page.exposeFunction("unexpectedStorage", () => errors.push("unexpected IndexedDB access"))
 
   if (native) {
     await page.exposeFunction("bridge", (message) => {
@@ -80,6 +81,10 @@ async function exercise(native) {
   await page.addInitScript(
     ({ native, processor }) => {
       if (location.origin === "null") return
+      IDBFactory.prototype.open = IDBFactory.prototype.deleteDatabase = () => {
+        void window.unexpectedStorage()
+        throw Error("The URL and native viewers must not touch browser pairing storage")
+      }
       if (native) {
         window.webkit = { messageHandlers: { pocketdive: { postMessage: window.bridge } } }
         for (const name of ["generateKey", "importKey", "sign"]) {

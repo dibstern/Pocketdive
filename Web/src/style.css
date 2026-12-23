@@ -510,6 +510,16 @@ small {
   width: 100%;
   border: 1px solid #bdd4f6;
 }
+.match input.install-code {
+  font-size: clamp(18px, 6.5vw, 26px);
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.075em;
+}
+.match .mac-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  color: var(--blue);
+}
 .match input.digits:focus-visible {
   outline: 3px solid var(--blue);
 }

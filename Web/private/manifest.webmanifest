@@ -1,0 +1,11 @@
+{
+  "id": "/app",
+  "name": "Pocketdive",
+  "short_name": "Pocketdive",
+  "start_url": "/app",
+  "scope": "/app",
+  "display": "standalone",
+  "theme_color": "#074b9e",
+  "background_color": "#eff4fa",
+  "icons": [{ "src": "/apple-touch-icon.png", "sizes": "1024x1024", "type": "image/png" }]
+}

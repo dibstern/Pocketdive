@@ -19,6 +19,8 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var pairing = false
   @Published var verifyingPhone = false
   @Published var phoneDigits = ""
+  @Published var homeScreen = false
+  @Published private(set) var homeCode: String?
   private var submitted = false
   private var awaitingDismissal = false
   @Published var recovering = false
@@ -93,6 +95,8 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
 
   private func resetAccess() {
+    homeScreen = false
+    homeCode = nil
     allowVoice = true
     autoListen = true
     allowCamera = false
@@ -111,6 +115,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
     var args = ["-panel", "-tailscale", "-phone-id", device.id, "-expected-host", config.host,
                 "-displays", String(selectedDisplay)]
+    if homeScreen { args.append("-home-screen") }
     if allowCamera { args.append("-allow-camera") }
     if allowVoice {
       args.append("-allow-voice")
@@ -389,10 +394,17 @@ func makeCode(_ invitation: String) -> NSImage? {
     guard parts.count == 2 else { return }
     let value = String(parts[1])
     switch parts[0] {
+    case "home-code":
+      guard pocket, homeScreen, popoverOpen, !connected, !pairing, qr == nil, homeCode == nil,
+        selectedDevice != nil, value.utf8.count == 8, value.utf8.allSatisfy({ (48...57).contains($0) })
+      else { stop(); return }
+      homeCode = value
     case "pocket":
       guard pocket, popoverOpen, !connected, !pairing, qr == nil else { stop(); return }
-      // A mismatched helper must never send the phone to a different website.
-      guard selectedDevice != nil, config?.accepts(value) == true, let code = makeCode(value) else {
+      // The Home Screen shortcut must contain only the stable app URL.
+      // Its separate one-time code must arrive before displaying the QR.
+      guard selectedDevice != nil, homeScreen == (homeCode != nil),
+        config?.accepts(value, homeScreen: homeScreen) == true, let code = makeCode(value) else {
         stop()
         notice = "The helper returned an invalid pairing link. Check your Tailscale configuration."
         return
@@ -414,6 +426,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     case "pairing":
       guard pocket, popoverOpen, !connected, !pairing, qr != nil, value == "1" else { stop(); return }
       pairing = true
+      homeCode = nil
       qr = nil
     case "photo":
       guard pocket, connected, !recovering, allowCamera else { return }

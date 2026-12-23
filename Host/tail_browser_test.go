@@ -21,7 +21,18 @@ func TestPrivateBrowser(t *testing.T) {
 	if os.Getenv("POCKETDIVE_TEST_BROWSER") != "1" {
 		t.Skip("build Web/dist-private and opt in to the loopback browser test")
 	}
-	p := syntheticTail(t)
+	t.Run("Safari", func(t *testing.T) {
+		p := syntheticTail(t)
+		testPrivateBrowser(t, p, p.token)
+	})
+	t.Run("HomeScreen", func(t *testing.T) {
+		p := syntheticHome(t)
+		testPrivateBrowser(t, p, p.homeCode, "--home-screen")
+	})
+}
+
+func testPrivateBrowser(t *testing.T, p *mockPanel, invitation string, options ...string) {
+	t.Helper()
 	p.files = os.DirFS("../Web/dist-private")
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for k, v := range tailHeaders() {
@@ -41,8 +52,8 @@ func TestPrivateBrowser(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "../Web/tests/private-integration.mjs")
-	cmd.Stdin = strings.NewReader(p.token)
+	cmd := exec.CommandContext(ctx, "node", append([]string{"../Web/tests/private-integration.mjs"}, options...)...)
+	cmd.Stdin = strings.NewReader(invitation)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {

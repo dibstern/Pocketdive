@@ -72,13 +72,15 @@ jobs:
 
           Under **Assets**, download **$mac**. Unzip it and move Pocketdive.app to Applications. Open the menu bar app, select your Tailscale device and display, then scan the pairing code.
 
-          **iPhone app (iOS 18+).** Open the [installation guide]($url/blob/$sha/iOS/README.md) to sign and run the PocketdiveTailscale target in Xcode. The attached **$phone** is an unsigned device build. It requires your own provisioning and signing.
+          **iPhone Home Screen app · no signing expiry.** Choose **Home Screen** on the Mac. Open the QR in Safari and select **Share → Add to Home Screen → Open as Web App → Add**. Open the icon, enter the Mac’s eight digits on your phone and confirm the phone’s six digits on the Mac. Keep the icon for future sessions. [Setup guide]($url/blob/$sha/iOS/README.md#home-screen-app)
 
-          Scan in the iPhone app to pair once and reconnect on reopening, or use Camera for a browser session. Leaving either viewer pauses sharing. Reconnecting keeps the microphone and camera off. End session on your Mac revokes both the connection and permission to reconnect.
+          **Optional native iPhone app (iOS 18+).** Open the [installation guide]($url/blob/$sha/iOS/README.md) to sign and run the PocketdiveTailscale target in Xcode. The attached **$phone** is an unsigned device build. It requires your own provisioning and signing.
+
+          Both installed apps reconnect on reopening. Choose Browser / iOS to use a normal Safari tab or the signed native app. Leaving the viewer pauses sharing. Reconnecting keeps the microphone and camera off. End session on your Mac revokes both the connection and permission to reconnect.
 
           [Setup and permissions]($url/blob/$sha/README.md#set-up-once) · [Pairing and security]($url/blob/$sha/TAILSCALE.md) · [Mac and iPhone tests]($url/actions/runs/$run)
 
-          Tests used simulated devices. Check your real display, microphone and Tailscale connection before relying on them.
+          This update fits pairing digits in the entry field and shows green Start listening when synced Skydive is idle. Tests used simulated devices. Check your real display, microphone and Tailscale connection before relying on them.
 
           Mac SHA-256 \`$mac_digest\`
 
