@@ -5,6 +5,7 @@ import {
   Camera,
   CameraOff,
   CircleHelp,
+  CirclePlay,
   CircleStop,
   Maximize,
   Minimize,
@@ -51,6 +52,7 @@ type PhoneProps = Omit<LiveProps, "link"> & {
     "pocket" | "warn" | "toggle" | "stopListening" | "display" | "selectDisplay" | "end"
   >
   permissions?: { voice: boolean; camera: boolean }
+  disconnect?: () => void
 }
 function Warning({ link, s }: PhoneProps) {
   return s.alert ? (
@@ -412,8 +414,20 @@ export function Phone(props: PhoneProps) {
     window.addEventListener("keydown", key)
     return () => window.removeEventListener("keydown", key)
   }, [link, voice])
-  const canStop = s.listening !== "off" && s.listening !== "idle"
+  // The private Mac shares a single microphone path for phone audio and
+  // Skydive. Starting it must always begin with a fresh user gesture.
+  const synced = voice && s.listening !== "off"
+  const showListening = synced && (!!permissions || s.listening !== "idle")
+  const canStart = !!permissions && synced && (s.listening === "idle" || s.listening === "stopped")
+  const retryStop = !!permissions && s.listening === "unknown" && !s.microphone
   const stopping = s.listening === "stopping"
+  const action = canStart
+    ? "Start listening"
+    : stopping
+      ? "Stopping…"
+      : retryStop
+        ? "Retry stop"
+        : "Stop listening"
   const status =
     s.listening === "unknown"
       ? s.microphone
@@ -446,9 +460,9 @@ export function Phone(props: PhoneProps) {
           <button className="icon" aria-label="Help" onClick={() => show("guide")}>
             <CircleHelp size={20} />
           </button>
-          <button className="danger" onClick={() => link.end()}>
+          <button className="danger" onClick={props.disconnect ?? (() => link.end())}>
             <Power size={16} />
-            Close
+            {props.disconnect ? "Disconnect" : "Close"}
           </button>
         </nav>
       </header>
@@ -503,7 +517,7 @@ export function Phone(props: PhoneProps) {
             <button className="voiceStatus" onClick={() => show("audio")}>
               {!s.route ? (
                 <CircleHelp size={16} />
-              ) : canStop && !s.microphone ? (
+              ) : synced && !s.microphone ? (
                 <MicOff size={16} />
               ) : (
                 <Mic size={16} />
@@ -512,29 +526,29 @@ export function Phone(props: PhoneProps) {
               {s.microphone && <Meter track={s.microphone} read={link.pocket?.meter} />}
             </button>
           )}
-          <div className={"toolbar" + (canStop ? " withStop" : "")}>
+          <div className={"toolbar" + (showListening ? " withStop" : "")}>
             {voice && (
               <button
                 className={"talk" + (s.microphone ? " active" : "")}
                 aria-label={s.microphone ? "Mute" : "Unmute"}
                 aria-pressed={!!s.microphone}
-                disabled={stopping || (!!s.busy && !((canStop || permissions) && s.microphone))}
+                disabled={stopping || (!!s.busy && !((synced || permissions) && s.microphone))}
                 onClick={() => link.toggle("microphone")}
               >
                 {s.microphone ? <Mic /> : <MicOff />}
                 {s.microphone ? "Mute" : "Unmute"}
               </button>
             )}
-            {canStop && (
+            {showListening && (
               <button
-                className="stopListening"
-                aria-label="Stop listening"
-                title="Stop listening"
-                disabled={stopping || s.busy === "microphone"}
-                onClick={link.stopListening}
+                className={canStart ? "startListening" : "stopListening"}
+                aria-label={action}
+                title={action}
+                disabled={stopping || (canStart ? !!s.busy : s.busy === "microphone")}
+                onClick={canStart ? () => link.toggle("microphone") : link.stopListening}
               >
-                <CircleStop />
-                {stopping ? "Stopping…" : "Stop listening"}
+                {canStart ? <CirclePlay /> : <CircleStop />}
+                {action}
               </button>
             )}
             {camera && (

@@ -91,6 +91,12 @@ export class MediaSession {
     this.listeners.forEach((cb) => cb())
   }
   warn = (alert: string) => this.patch({ alert })
+  protected listeningChanged = (listening: ListeningState) => {
+    if (listening === "stopped" && this.state.microphone) {
+      stopped(this.state.microphone)
+      this.patch({ microphone: undefined, listening })
+    } else this.patch({ listening })
+  }
   stopListening = () => {
     if (
       this.closed ||

@@ -383,10 +383,11 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 	}()
 	var speaking, usedMic bool
 	turn := micTurn{explicit: out.private}
-	var pending string
+	var pending, routed string
 	var lastStop time.Time
 	mute := func() {
 		turn.stop()
+		routed = ""
 		if speaking {
 			speaking = false
 			if !demo {
@@ -422,6 +423,16 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 			pending = ""
 			send("voice-disabled")
 		case update := <-voice.updates:
+			if out.private && speaking {
+				reply, idle := turnFeedback(update, routed, turn.id)
+				if idle {
+					mute()
+				}
+				if reply != "" {
+					send(reply)
+				}
+				continue
+			}
 			if reply := listeningReply(update, pending, speaking); reply != "" {
 				send(reply)
 				pending = ""
@@ -540,7 +551,12 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 			if !speaking {
 				speaking, usedMic = true, true
 				pending = ""
-				emit("voice", 1)
+				if out.private && voice.enabled {
+					routed = voice.nextTurn()
+					emit("voice", "1 "+routed)
+				} else {
+					emit("voice", 1)
+				}
 			}
 			if time.Since(lastMeter) > 75*time.Millisecond {
 				lastMeter = time.Now()

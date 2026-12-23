@@ -6,6 +6,42 @@ private let blue = Color(red: 0.30, green: 0.66, blue: 1)
 private let ink = Color(red: 0.05, green: 0.098, blue: 0.17)
 private let sky = Bundle.main.url(forResource: "sky", withExtension: "webp").flatMap { NSImage(contentsOf: $0) }
 
+struct PairingCodeField: View {
+  @Binding var digits: String
+  @FocusState private var focused: Bool
+  static let prompt = "6-digit code"
+  static let pointSize: CGFloat = 17
+
+  static func clean(_ value: String) -> String {
+    String(value.lazy.filter { $0.isASCII && $0.isNumber }.prefix(6))
+  }
+
+  var body: some View {
+    // The rest of the menu uses small controls. A small native rounded
+    // field clips a custom font even when the outside frame grows.
+    let face = Font.system(size: Self.pointSize, weight: .medium, design: .monospaced)
+    TextField("Pairing code", text: $digits, prompt: Text(Self.prompt).font(face))
+      .textFieldStyle(.plain).controlSize(.large).font(face)
+      .multilineTextAlignment(.center).lineLimit(1).focused($focused)
+      .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44)
+      .background {
+        RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.08))
+          .onTapGesture { focused = true }
+      }
+      .overlay {
+        RoundedRectangle(cornerRadius: 10)
+          .stroke(focused ? blue : Color.white.opacity(0.25), lineWidth: focused ? 2 : 1)
+          .allowsHitTesting(false)
+      }
+      .accessibilityLabel("Six-digit pairing code")
+      .accessibilityHint("Enter the digits shown on your phone, then choose Connect my phone.")
+      .onChange(of: digits) { _, value in
+        let cleaned = Self.clean(value)
+        if value != cleaned { digits = cleaned }
+      }
+  }
+}
+
 struct Panel: View {
   @ObservedObject var m: Model
   @State private var terms = false
@@ -123,7 +159,7 @@ struct Panel: View {
           Text(display.name).tag(display.id)
         }
       }
-      detail("The same phone tab can reconnect until you end the session, lock the Mac, let it sleep or quit.")
+      detail("The paired iPhone app or browser tab can reconnect until you end the session, lock the Mac, let it sleep or quit.")
       setting("Allow phone microphone", "Send audio to BlackHole when unmuted. Apps using it can hear you.", $m.allowVoice)
       if m.allowVoice && m.driver {
         setting("Sync Skydive’s mic", "Switch Mac input and control Skydive when you unmute. Spoken commands can operate your Mac.", $m.autoListen)
@@ -190,13 +226,7 @@ struct Panel: View {
       if let device = m.selectedDevice {
         detail("Enter the six digits from \(device.name) within one minute. You have one attempt.")
       }
-      TextField("6-digit code", text: $m.phoneDigits)
-        .font(.system(size: 24, weight: .medium, design: .monospaced))
-        .multilineTextAlignment(.center).textFieldStyle(.roundedBorder)
-        .onChange(of: m.phoneDigits) { _, digits in
-          let cleaned = String(digits.filter { $0.isASCII && $0.isNumber }.prefix(6))
-          if digits != cleaned { m.phoneDigits = cleaned }
-        }
+      PairingCodeField(digits: $m.phoneDigits)
       detail("Share \(m.displayName) without a time limit. Phone camera \(m.allowCamera ? "allowed" : "blocked"). Microphone \(m.allowVoice ? "allowed" : "blocked").")
       if m.allowVoice && m.autoListen { detail("Skydive can act on voice commands from this phone.") }
       action("Connect my phone", "checkmark.shield") { m.approvePhone() }
@@ -215,7 +245,7 @@ struct Panel: View {
       if let qr = m.qr {
         code(qr)
         if let host = m.config?.host { detail("Check the link opens \(host) on port 9443.") }
-        detail("Scan within two minutes. Keep the code private.")
+        detail("Scan in the Pocketdive iPhone app or use your phone’s camera to open the browser. The code expires in two minutes. Keep it private.")
       } else {
         ProgressView().frame(height: 74)
         detail(m.pairing ? "Keep this menu open until your screen appears." : "Creating a private connection…")
@@ -229,7 +259,7 @@ struct Panel: View {
       heading(m.recovering ? "Waiting for your phone" : "Sharing over Tailscale", "iphone.gen3")
       if let device = m.selectedDevice { detail("Paired device · \(device.name)") }
       if m.recovering {
-        detail("Sharing is paused. Open the same tab on your phone to reconnect, or end the session here.")
+        detail("Sharing is paused. Reopen Pocketdive or return to the same browser tab to reconnect with mic and camera off. End session revokes the pairing.")
       } else {
         detail("Your phone can see \(m.displayName). End the session to revoke access.")
       }

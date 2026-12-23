@@ -13,7 +13,7 @@ func TestListeningControl(t *testing.T) {
 		t.Fatal("disabled control accepted")
 	}
 	v.enabled = true
-	for _, line := range []string{"", "turn-on 1", "listening 123", "click 3", "stopped", "stopped 0", "stopped -1", "stopped 03", "unknown 1234 extra", "stopped 4294967296", "stopped 2\nvisible"} {
+	for _, line := range []string{"", "turn-on 1", "listening 0123", "idle 0", "idle", "click 3", "stopped", "stopped 0", "stopped -1", "stopped 03", "unknown 1234 extra", "stopped 4294967296", "stopped 2\nvisible"} {
 		if v.accept(line) {
 			t.Fatal("unexpected command", line)
 		}
@@ -30,6 +30,26 @@ func TestListeningControl(t *testing.T) {
 	}
 	if !strings.Contains(listeningReply(result, "34", false), "stopped") || !strings.Contains(listeningReply("unknown 34", "34", false), "unknown") {
 		t.Fatal("incorrect stop reply")
+	}
+}
+
+func TestMacListeningTransitions(t *testing.T) {
+	v := &pocketVoice{enabled: true, updates: make(chan string, 2)}
+	first, second := v.nextTurn(), v.nextTurn()
+	if first == second || !v.accept("listening "+first) || !v.accept("idle "+first) {
+		t.Fatal("missing Mac transitions")
+	}
+	started, muted := <-v.updates, <-v.updates
+	if msg, idle := turnFeedback(started, first, "8"); idle || !strings.Contains(msg, `"id":"8"`) || !strings.Contains(msg, "listening") {
+		t.Fatal("wrong start confirmation")
+	}
+	if msg, idle := turnFeedback(muted, first, "8"); !idle || !strings.Contains(msg, `"id":"8"`) || !strings.Contains(msg, "idle") {
+		t.Fatal("wrong mute confirmation")
+	}
+	for _, line := range []string{muted, started, "listening", "idle 0", "stopped " + second} {
+		if reply, idle := turnFeedback(line, second, "8"); idle || reply != "" {
+			t.Fatal("stale or unrelated transition")
+		}
 	}
 }
 

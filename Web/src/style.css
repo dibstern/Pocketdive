@@ -521,14 +521,16 @@ small {
   cursor: default;
 }
 .digits {
-  font-size: 40px;
+  font-size: clamp(26px, 8.5vw, 34px);
   font-weight: 665;
-  letter-spacing: 3px;
+  line-height: 1.25;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
   text-align: center;
   background: #edf4ff;
   color: #104eaa;
   border-radius: 16px;
-  padding: 16px 0;
+  padding: 12px 0;
   margin: 20px 0;
   font-variant-numeric: tabular-nums;
 }
@@ -1432,20 +1434,37 @@ h3 svg {
   background: #e2f9f0;
   color: #175e42;
 }
-/* The separate stop stays available after muting, including in expanded view. */
+/* Keep the Skydive action in the same place as its state changes. */
 .toolbar.withStop .talk {
   flex: 1.35;
   gap: 6px;
 }
+.toolbar.withStop :is(.startListening, .stopListening) {
+  flex: 1.25;
+}
+.toolbar.withStop .startListening {
+  background: #76edc3;
+  color: #0d3030;
+}
+.toolbar.withStop .startListening:active {
+  background: #57d5aa;
+}
 .toolbar.withStop .stopListening {
   background: #472737;
   color: #ffd3d6;
-  flex: 1.25;
+}
+.phone[data-private] .toolbar.withStop .stopListening {
+  background: #8d263d;
+  color: #fff1f4;
+}
+.phone[data-private] .toolbar.withStop .talk.active {
+  background: #d3e7ff;
+  color: #103264;
 }
 .toolbar.withStop .stopListening:active {
   background: #623443;
 }
-.phone:has(.full) .toolbar.withStop .stopListening {
+.phone:has(.full) .toolbar.withStop :is(.startListening, .stopListening) {
   flex: none;
 }
 .phone:has(.full) .console:has(.withStop) .voiceStatus {
@@ -1465,6 +1484,13 @@ h3 svg {
 .phone:has(.full) .console .voiceStatus .meter {
   display: none;
 }
+@media (orientation: portrait), (min-height: 651px) {
+  .phone[data-private]:not(:has(.full)) .toolbar.withStop .talk {
+    flex: 1;
+    flex-direction: column;
+    font-size: 12px;
+  }
+}
 @media (max-width: 365px) {
   .phone:has(.full) .toolbar.withStop .talk {
     padding: 0;
@@ -1478,6 +1504,12 @@ h3 svg {
   }
 }
 @media (orientation: landscape) and (max-height: 650px) {
+  .phone[data-private]:not(:has(.full)) header .danger {
+    padding: 0 8px;
+  }
+  .phone[data-private]:not(:has(.full)) header .danger svg {
+    display: none;
+  }
   .console .toolbar.withStop {
     gap: 4px;
   }
@@ -1487,8 +1519,11 @@ h3 svg {
     gap: 4px;
     flex: none;
   }
-  .console .toolbar.withStop .stopListening {
+  .console .toolbar.withStop :is(.startListening, .stopListening) {
     font-size: 12px;
+  }
+  .phone:has(.full) .toolbar.withStop button {
+    padding-inline: 10px;
   }
 }
 @media (orientation: landscape) and (max-height: 369px) {

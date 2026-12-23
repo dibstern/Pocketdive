@@ -14,6 +14,17 @@ type pocketVoice struct {
 	enabled  bool
 	updates  chan string
 	disabled chan struct{}
+	// Only the active servePocket loop assigns these. Never let a remote
+	// client reuse a prior microphone ID to accept delayed Mac feedback.
+	sequence uint32
+}
+
+func (v *pocketVoice) nextTurn() string {
+	v.sequence++
+	if v.sequence == 0 {
+		v.sequence++
+	}
+	return strconv.FormatUint(uint64(v.sequence), 10)
 }
 
 func stopID(s string) bool {
@@ -36,7 +47,7 @@ func (v *pocketVoice) accept(line string) bool {
 	}
 	if line != "listening" {
 		state, id, ok := strings.Cut(line, " ")
-		if !ok || !stopID(id) || (state != "stopped" && state != "unknown") {
+		if !ok || !stopID(id) || (state != "stopped" && state != "unknown" && state != "idle" && state != "listening") {
 			return false
 		}
 	}
@@ -46,6 +57,17 @@ func (v *pocketVoice) accept(line string) bool {
 	default:
 		return false
 	}
+}
+
+// The Mac reports a confirmed transition for the currently routed input.
+// Translate the helper's sequence number back to the phone's turn ID.
+func turnFeedback(line, routed, phoneID string) (reply string, idle bool) {
+	state, id, _ := strings.Cut(line, " ")
+	if !stopID(routed) || id != routed || !stopID(phoneID) || (state != "idle" && state != "listening") {
+		return "", false
+	}
+	data, _ := json.Marshal(map[string]string{"type": "skydive", "state": state, "id": phoneID})
+	return string(data), state == "idle"
 }
 
 func listeningReply(line, pending string, speaking bool) string {

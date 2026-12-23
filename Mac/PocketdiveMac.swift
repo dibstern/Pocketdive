@@ -454,10 +454,29 @@ func makeCode(_ invitation: String) -> NSImage? {
       }
     case "voice":
       guard connected && !recovering && (pocket ? allowVoice : testMode) else { return }
-      voice = value == "1"
+      let turn: String?
+      if value == "0" || value == "1" {
+        turn = nil
+      } else {
+        guard pocket, autoListen, value.hasPrefix("1 "),
+          let id = UInt32(value.dropFirst(2)), id > 0, value == "1 \(id)" else { return }
+        turn = String(id)
+      }
+      voice = value != "0"
       level = 0
       route()
-      if voice && autoListen && !testMode { listening.start() }
+      if voice && autoListen && !testMode {
+        // The helper checks the turn ID before accepting a state change.
+        // An old observation cannot stop a new stream after reconnecting.
+        listening.start(observeIdle: turn != nil) { [weak self] active in
+          guard let self, self.voice else { return }
+          if let turn {
+            self.feedback((active ? "listening " : "idle ") + turn)
+          } else if active {
+            self.feedback("listening")
+          }
+        }
+      }
       updateIcon?()
     case "stop-listening":
       guard pocket, connected, !recovering, allowVoice, !testMode, !voice, autoListen,
@@ -569,9 +588,6 @@ func makeCode(_ invitation: String) -> NSImage? {
         }
       }
       return
-    }
-    model.listening.ready = { [weak self] in
-      if let self, self.model.voice { self.model.feedback("listening") }
     }
     model.listening.report = { [weak self] text in self?.model.notice = text }
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)

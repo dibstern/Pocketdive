@@ -195,6 +195,7 @@ func (h *tailSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/")
 	if path == "" {
 		path = "index.html"
+		header.Set("X-Pocketdive-Viewer", "1")
 	} else if !phoneAsset.MatchString(path) && path != "voice-worklet.js" && path != "mark.svg" && path != "sky.webp" && path != "license.txt" && path != "third-party.txt" {
 		http.NotFound(w, r)
 		return

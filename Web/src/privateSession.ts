@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { enroll, resume, revoke } from "./challenge"
+import { device, enroll, resume, revoke } from "./challenge"
 import { init, MediaSession, stopped } from "./media"
 import { Pocket, type PocketChannel } from "./pocket"
 
@@ -78,9 +78,13 @@ export class PrivateSession extends MediaSession {
       },
       ({ count, voice, camera, rejoin }) => {
         const initial = this.state.phase === "check"
-        if ((!initial && this.state.phase !== "reconnecting") || !rejoin || !this.key)
+        if ((!initial && this.state.phase !== "reconnecting") || !rejoin || (!this.key && !device))
           return this.end("Invalid session approval.")
         clearTimeout(this.timer)
+        if (device) {
+          // Save only after the host has verified the local six-digit answer.
+          void device.postMessage({ action: "approved" }).catch(() => this.end("Couldn't save pairing."))
+        }
         this.failures = 0
         this.approved = true
         this.offerMic = initial && voice
@@ -104,7 +108,7 @@ export class PrivateSession extends MediaSession {
           alert: reason || "Your microphone paused. Tap Unmute to resume.",
         })
       },
-      (listening) => this.patch({ listening }),
+      this.listeningChanged,
     )
   }
 
@@ -112,7 +116,8 @@ export class PrivateSession extends MediaSession {
     const key = /^#tail=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1]
     history.replaceState(null, "", location.pathname)
     if (
-      !key ||
+      (!key && !device) ||
+      (device && key) ||
       location.protocol !== "https:" ||
       !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(location.hostname) ||
       location.port !== "9443"
@@ -122,22 +127,37 @@ export class PrivateSession extends MediaSession {
     window.addEventListener("online", this.visible)
     window.addEventListener("offline", this.interrupted)
     window.addEventListener("pagehide", this.exit)
+    if (device) window.addEventListener("pocketdive-suspend", this.suspend)
     document.addEventListener("visibilitychange", this.visible)
     void this.connect(key)
   }
   private async connect(invitation?: string) {
+    if (this.closed) return
     const { signal } = (this.attempt = new AbortController())
     clearTimeout(this.timer)
     this.timer = window.setTimeout(this.interrupted, 15000)
     try {
       let auth: string | null
-      if (invitation) {
+      if (device && !this.approved) {
+        auth = await device.postMessage({ action: "begin" })
+        if (signal.aborted) return
+        if (auth === "resume") {
+          this.approved = true
+          this.patch({ phase: "reconnecting" })
+          if (document.hidden) return this.suspend()
+          auth = await resume(device, signal)
+          if (signal.aborted) return
+          if (!auth) return this.remoteEnd()
+        } else if (!/^auth [\w-]{43} [\w-]{87} [\w-]{86}$/.test(auth)) {
+          return this.end("Couldn't start pairing.")
+        }
+      } else if (invitation) {
         const enrollment = await enroll(invitation)
         if (signal.aborted) return
         this.key = enrollment.key
         auth = enrollment.auth
       } else {
-        auth = await resume(this.key!, signal)
+        auth = await resume(device ?? this.key!, signal)
         if (signal.aborted) return
         if (!auth) return this.remoteEnd()
       }
@@ -165,6 +185,8 @@ export class PrivateSession extends MediaSession {
     }
   }
   private visible = () => {
+    if (this.closed) return
+    if (document.hidden && this.approved) return this.suspend()
     if (!document.hidden) {
       this.retry()
       this.pocket?.foreground()
@@ -172,7 +194,8 @@ export class PrivateSession extends MediaSession {
     void this.keepAwake()
   }
   private retry = () => {
-    if (this.approved && !this.attempt && !document.hidden && navigator.onLine) void this.connect()
+    if (!this.closed && this.approved && !this.attempt && !document.hidden && navigator.onLine)
+      void this.connect()
   }
   private detach(notify: boolean) {
     this.attempt?.abort()
@@ -195,15 +218,28 @@ export class PrivateSession extends MediaSession {
     this.patch({ ...init(true), phase: "reconnecting", microphone: undefined, camera: undefined })
     this.timer = window.setTimeout(this.retry, 500 * 2 ** Math.min(this.failures++, 5))
   }
-  private exit = () => this.end()
+  private suspend = () => {
+    if (this.closed) return
+    this.offerMic = false
+    this.detach(false)
+    this.patch({ ...init(true), phase: "reconnecting", microphone: undefined, camera: undefined })
+    void this.activate?.release()
+  }
+  // Closing the iOS viewer tears down media and the socket, while the Mac
+  // keeps the approved public key. Browser approval lasts only for the tab.
+  private exit = () => (device ? this.suspend() : this.end())
+  disconnect = () => {
+    if (device && this.approved) this.finish("Disconnected.", false, true)
+  }
   private remoteEnd = () => this.finish("Your Mac ended the session.", false)
   end = (message = "Sharing stopped.") => this.finish(message, true)
-  private finish(message: string, notify: boolean) {
+  private finish(message: string, notify: boolean, keepPairing = false) {
     if (this.closed) return
     const revokeKey = notify && this.approved && this.key
     this.key = undefined
     this.approved = false
     window.removeEventListener("pagehide", this.exit)
+    window.removeEventListener("pocketdive-suspend", this.suspend)
     window.removeEventListener("online", this.visible)
     window.removeEventListener("offline", this.interrupted)
     document.removeEventListener("visibilitychange", this.visible)
@@ -214,5 +250,6 @@ export class PrivateSession extends MediaSession {
     // HTTPS fallback covers a lost socket. An offline phone can only drop
     // its own ability to reconnect. The Mac always controls local revocation.
     if (revokeKey) void revoke(revokeKey).catch(() => {})
+    if (device) void device.postMessage({ action: keepPairing ? "disconnect" : "forget" }).catch(() => {})
   }
 }

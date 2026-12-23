@@ -8,7 +8,27 @@ function encode(data: ArrayBuffer) {
     .replace(/=+$/, "")
 }
 
-async function sign(key: CryptoKey, action: "auth" | "resume" | "close", challenge: string) {
+// Available only in the pinned main frame of the iPhone viewer. Native
+// enrollment never puts the QR fragment in the web view's URL or history.
+export interface Device {
+  postMessage(
+    message:
+      { action: "begin" | "approved" | "disconnect" | "forget" } | { action: "resume"; ticket: string },
+  ): Promise<string>
+}
+export const device = (
+  window as Window & {
+    webkit?: { messageHandlers?: { pocketdive?: Device } }
+  }
+).webkit?.messageHandlers?.pocketdive
+
+async function sign(key: CryptoKey | Device, action: "auth" | "resume" | "close", challenge: string) {
+  if ("postMessage" in key) {
+    if (action !== "resume") throw Error("Unsupported device proof")
+    const proof = await key.postMessage({ action, ticket: challenge })
+    if (!/^[A-Za-z0-9_-]{86}$/.test(proof)) throw Error("Invalid device proof")
+    return proof
+  }
   const message = ["Pocketdive/1", location.origin, action, challenge].join("\n")
   const signature = await crypto.subtle.sign(
     { name: "ECDSA", hash: "SHA-256" },
@@ -41,7 +61,7 @@ function post(path: string, body: string, signal: AbortSignal, keepalive: boolea
   })
 }
 
-async function challenge(key: CryptoKey, action: "resume" | "close", signal: AbortSignal) {
+async function challenge(key: CryptoKey | Device, action: "resume" | "close", signal: AbortSignal) {
   const response = await post("/ticket", action, signal, action === "close")
   if (response.status === 410) return null
   if (!response.ok) throw Error("Ticket unavailable")
@@ -51,7 +71,7 @@ async function challenge(key: CryptoKey, action: "resume" | "close", signal: Abo
   return ticket + " " + (await sign(key, action, ticket))
 }
 
-export async function resume(key: CryptoKey, signal: AbortSignal) {
+export async function resume(key: CryptoKey | Device, signal: AbortSignal) {
   const proof = await challenge(key, "resume", signal)
   return proof && "resume " + proof
 }

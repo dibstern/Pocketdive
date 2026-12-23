@@ -102,7 +102,17 @@ export class Pocket {
             return
           }
           if (this.live && this.sync && msg.type === "skydive") {
-            if (msg.state === "listening" && this.mic && !this.pendingStop) {
+            if (msg.state === "idle" && this.mic && this.turn && msg.id === this.turn) {
+              // Skydive was muted on the Mac. It already stopped playback for
+              // this turn. Never let a delayed idle notice mute a later turn.
+              this.stopMic(false, false)
+              this.status("stopped")
+            } else if (
+              msg.state === "listening" &&
+              this.mic &&
+              !this.pendingStop &&
+              (msg.id === this.turn || msg.id === "" || msg.id === undefined)
+            ) {
               clearTimeout(this.statusTimer)
               this.status("listening")
             } else if (

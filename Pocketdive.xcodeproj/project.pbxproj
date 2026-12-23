@@ -13,6 +13,14 @@
 		5FA2EF8695366855F40CB30A /* Link.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3A4BDA28A58EEBE0847897B /* Link.swift */; };
 		9F93105095D102B1211358FE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8966292989CAE0A7F2FB79E8 /* Foundation.framework */; };
 		CAE9BB6256887CF588BAD3D3 /* Pocketdive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5841FCACEAA054B00C77AC89 /* Pocketdive.swift */; };
+		FB050BAC4268494AA1EF71C9 /* Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = D403314689F54743B9247B77 /* Client.swift */; };
+		3994BE3C782345DAA36ED274 /* Viewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4F344BA1B4B413B925A5371 /* Viewer.swift */; };
+		ABE0A46D529741A3B300D95C /* PairingKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = A970BF1E877E444E9562DA95 /* PairingKey.swift */; };
+		D060F0F68BB94FD89C2B6061 /* PairingKeyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 251B7259E5C54ED5B869C732 /* PairingKeyTests.swift */; };
+		F097272D10724CDDB259F0CD /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8966292989CAE0A7F2FB79E8 /* Foundation.framework */; };
+		FC2AC6C5F787466FA91F747E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 242C86A3E68B40AD92D8E151 /* Assets.xcassets */; };
+		C88D99D8783C4A30871D2025 /* Web/public/sky.webp in Resources */ = {isa = PBXBuildFile; fileRef = 242C86A3E68B40AD92D8E152 /* Web/public/sky.webp */; };
+		FFC790D6033249E993787FD2 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 242C86A3E68B40AD92D8E153 /* LICENSE */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -24,6 +32,12 @@
 		90446EA4A802E013A09A30C5 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		D3A4BDA28A58EEBE0847897B /* Link.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Link.swift; sourceTree = "<group>"; };
 		DCDF047F64873A12316DF602 /* Pocketdive.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Pocketdive.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D403314689F54743B9247B77 /* Client.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Client.swift; sourceTree = "<group>"; };
+		B4F344BA1B4B413B925A5371 /* Viewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Viewer.swift; sourceTree = "<group>"; };
+		A970BF1E877E444E9562DA95 /* PairingKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingKey.swift; sourceTree = "<group>"; };
+		251B7259E5C54ED5B869C732 /* PairingKeyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingKeyTests.swift; sourceTree = "<group>"; };
+		B32AB05D001D40DEA8CAC4EB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BD61365B546F473583958DC9 /* PocketdiveTailscale.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PocketdiveTailscale.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -35,6 +49,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		8E59C46685E24CC0B2423638 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F097272D10724CDDB259F0CD /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -43,6 +65,7 @@
 			children = (
 				5A11C5AA7FBC8335E949D92A /* Products */,
 				E00304AF3984BC2F21D53C87 /* Frameworks */,
+				0C6DCC9DEC51471182845258 /* iOS */,
 				5841FCACEAA054B00C77AC89 /* Pocketdive.swift */,
 				D3A4BDA28A58EEBE0847897B /* Link.swift */,
 				90446EA4A802E013A09A30C5 /* Info.plist */,
@@ -55,6 +78,7 @@
 		5A11C5AA7FBC8335E949D92A /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				BD61365B546F473583958DC9 /* PocketdiveTailscale.app */,
 				DCDF047F64873A12316DF602 /* Pocketdive.app */,
 			);
 			name = Products;
@@ -76,6 +100,18 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
+		0C6DCC9DEC51471182845258 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				D403314689F54743B9247B77 /* Client.swift */,
+				B4F344BA1B4B413B925A5371 /* Viewer.swift */,
+				A970BF1E877E444E9562DA95 /* PairingKey.swift */,
+				251B7259E5C54ED5B869C732 /* PairingKeyTests.swift */,
+				B32AB05D001D40DEA8CAC4EB /* Info.plist */,
+			);
+			path = iOS;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -94,6 +130,23 @@
 			name = Pocketdive;
 			productName = Pocketdive;
 			productReference = DCDF047F64873A12316DF602 /* Pocketdive.app */;
+			productType = "com.apple.product-type.application";
+		};
+		50A35F0C22144EC68C67CFE5 /* PocketdiveTailscale */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F3592A55E0714233B962B94E /* Build configuration list for PBXNativeTarget "PocketdiveTailscale" */;
+			buildPhases = (
+				9303E1D90F114375BE0C47A5 /* Sources */,
+				8E59C46685E24CC0B2423638 /* Frameworks */,
+				DA984031640C4197A9D62C69 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PocketdiveTailscale;
+			productName = PocketdiveTailscale;
+			productReference = BD61365B546F473583958DC9 /* PocketdiveTailscale.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -120,6 +173,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				50A35F0C22144EC68C67CFE5 /* PocketdiveTailscale */,
 				51ECC80AF4EDB509B0084F47 /* Pocketdive */,
 			);
 		};
@@ -136,6 +190,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DA984031640C4197A9D62C69 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FC2AC6C5F787466FA91F747E /* Assets.xcassets in Resources */,
+				C88D99D8783C4A30871D2025 /* Web/public/sky.webp in Resources */,
+				FFC790D6033249E993787FD2 /* LICENSE in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -145,6 +209,17 @@
 			files = (
 				CAE9BB6256887CF588BAD3D3 /* Pocketdive.swift in Sources */,
 				5FA2EF8695366855F40CB30A /* Link.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9303E1D90F114375BE0C47A5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FB050BAC4268494AA1EF71C9 /* Client.swift in Sources */,
+				3994BE3C782345DAA36ED274 /* Viewer.swift in Sources */,
+				ABE0A46D529741A3B300D95C /* PairingKey.swift in Sources */,
+				D060F0F68BB94FD89C2B6061 /* PairingKeyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -307,6 +382,53 @@
 			};
 			name = Debug;
 		};
+		BED922BB7882469BAA6B08A9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = iOS/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.5.3;
+				PRODUCT_BUNDLE_IDENTIFIER = local.pocketdive.tailscale;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		7C9FED44EA4B44279815812C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = iOS/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.5.3;
+				PRODUCT_BUNDLE_IDENTIFIER = local.pocketdive.tailscale;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -324,6 +446,15 @@
 			buildConfigurations = (
 				B4F219B24F46787766B533EC /* Release */,
 				C8611C2639DBBF04364917FD /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F3592A55E0714233B962B94E /* Build configuration list for PBXNativeTarget "PocketdiveTailscale" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BED922BB7882469BAA6B08A9 /* Debug */,
+				7C9FED44EA4B44279815812C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

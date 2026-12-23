@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor extension Model {
   // Exercise the QR gate without asking macOS for a permission or making a room.
   func testSetup() -> Bool {
-    guard testMode, child == nil, testStopListening() else { return false }
+    guard testMode, child == nil, testStopListening(), testCodeEntry() else { return false }
     let sample = Model()
     sample.testMode = true
     sample.displays = [Display(id: 10, name: "Main"), Display(id: 11, name: "External")]
@@ -77,7 +77,11 @@ import SwiftUI
     sample.pocket = true
     sample.connected = true
     sample.input = Pipe()
-    sample.event("voice 1")
+    for invalid in ["1 0", "1 03", "1 -1", "1 4294967296", "1 42 extra"] {
+      sample.event("voice " + invalid)
+      guard !sample.voice else { return false }
+    }
+    sample.event("voice 1 42")
     guard sample.voice else { return false }
     sample.event("recovering 1")
     guard !sample.voice, sample.recovering, sample.connected else { return false }
@@ -85,7 +89,7 @@ import SwiftUI
     guard !sample.allowVoice, sample.connected, let pipe = sample.input,
       pipe.fileHandleForReading.availableData == Data("disable-voice\n".utf8) else { return false }
     sample.event("recovering 0")
-    sample.event("voice 1")
+    sample.event("voice 1 43")
     guard !sample.recovering, !sample.voice, !sample.allowVoice else { return false }
     sample.event("session -")
     guard !sample.pocket, !sample.connected, sample.allowVoice else { return false }
@@ -160,8 +164,32 @@ import SwiftUI
     return true
   }
 
+  private func testCodeEntry() -> Bool {
+    // Match the panel's 358 points minus 19-point margins on either side.
+    // Exercise the same inherited control size in both field states.
+    let proposal = CGSize(width: 320, height: 80)
+    let font = NSFont.monospacedSystemFont(ofSize: PairingCodeField.pointSize, weight: .medium)
+    var emptyHeight: CGFloat?
+    for value in ["", "001234"] {
+      let view = PairingCodeField(digits: .constant(value)).controlSize(.small)
+      let measured = NSHostingController(rootView: view).sizeThatFits(in: proposal)
+      let text = value.isEmpty ? PairingCodeField.prompt : value
+      let glyphs = (text as NSString).size(withAttributes: [.font: font])
+      guard measured.height >= max(44, glyphs.height + 12), measured.width <= proposal.width,
+        measured.width >= glyphs.width + 24 else { return false }
+      if let emptyHeight, abs(emptyHeight - measured.height) > 1 { return false }
+      emptyHeight = measured.height
+    }
+    return PairingCodeField.clean("001 234") == "001234" && PairingCodeField.clean("１２3-a456789") == "345678"
+  }
+
   // Simulated Accessibility states only. Never press a real mic in a build.
   private func testStopListening() -> Bool {
+    var watch = IdleConfirmation()
+    for state: Listening.Action? in [.stop, .start, nil, .start, .pending, .start, .start, .start] {
+      guard !watch.observe(state) else { return false }
+    }
+    guard watch.observe(.start) else { return false }
     var live = StopListening(starting: false)
     guard live.check(.stop) == .press else { return false }
     live.pressed(.stop)

@@ -7,6 +7,7 @@ import "./style.css"
 import { Brand } from "./Brand"
 import { Phone } from "./Live"
 import { PrivateSession } from "./privateSession"
+import { device } from "./challenge"
 
 const link = new PrivateSession()
 link.start()
@@ -31,17 +32,30 @@ function Help({ close }: { close: () => void }) {
         </div>
         <h2>Private connection</h2>
         <p>You’re viewing your Mac over Tailscale. Pinch to zoom and drag to pan. Taps stay on your phone.</p>
-        <p>
-          This tab reconnects automatically with mic and camera off. Close ends the session. Refreshing the
-          page requires a new scan.
-        </p>
+        {device ? (
+          <p>
+            Disconnect or leave the app to pause sharing. Reopen to reconnect with mic and camera off. End
+            pairing removes this iPhone’s access and requires a new scan.
+          </p>
+        ) : (
+          <p>
+            This tab reconnects automatically with mic and camera off. Close ends the session. Refreshing the
+            page requires a new scan.
+          </p>
+        )}
         {link.permissions.voice && (
           <p>
-            Unmute sends audio to your Mac. Other apps may hear you and Skydive can act on your instructions.
-            Check Skydive’s mic after you mute or disconnect.
+            With mic sync on, Start listening unmutes your phone. Stop listening mutes it and checks Skydive.
+            Other apps may hear you and Skydive can act on your instructions. Check Skydive’s mic after you
+            mute or disconnect.
           </p>
         )}
         {link.permissions.camera && <p>Tap Camera to show a live preview on your Mac. Tap again to stop.</p>}
+        {device && (
+          <button className="danger" onClick={() => link.end()}>
+            End pairing
+          </button>
+        )}
       </div>
     </dialog>
   )
@@ -54,7 +68,13 @@ function App() {
   if (live && !link.offerMic)
     return (
       <>
-        <Phone link={link} s={s} permissions={link.permissions} show={() => show(true)} />
+        <Phone
+          link={link}
+          s={s}
+          permissions={link.permissions}
+          disconnect={device ? link.disconnect : undefined}
+          show={() => show(true)}
+        />
         {help && <Help close={() => show(false)} />}
       </>
     )
@@ -103,7 +123,7 @@ function App() {
                   </div>
                 </>
               )}
-              {retry && <p>Keep this tab open. Your microphone and camera will stay off.</p>}
+              {retry && <p>Check Tailscale on both devices. Your microphone and camera will stay off.</p>}
               <div className="pending">
                 <LoaderCircle className="spin" />
                 {check ? "Waiting for approval" : retry ? "Waiting for your Mac" : "Keep your Mac menu open"}
@@ -111,8 +131,11 @@ function App() {
             </>
           )}
           {!ended && (
-            <button className="minor" onClick={() => link.end()}>
-              {retry || live ? "Close" : "Cancel"}
+            <button
+              className="minor"
+              onClick={() => (device && (retry || live) ? link.disconnect() : link.end())}
+            >
+              {retry || live ? (device ? "Disconnect" : "Close") : "Cancel"}
             </button>
           )}
         </div>

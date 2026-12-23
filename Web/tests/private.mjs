@@ -116,6 +116,12 @@ try {
         return pair
       }
       const load = AudioWorklet.prototype.addModule
+      const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async (settings) => {
+        const stream = await capture(settings)
+        if (settings.audio) window.lastMic = stream.getAudioTracks()[0]
+        return stream
+      }
       AudioWorklet.prototype.addModule = async function (path) {
         if (path !== "/voice-worklet.js") throw Error("Unexpected worklet")
         const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }))
@@ -161,20 +167,31 @@ try {
     assert.equal(await page.locator(".digits").innerText(), "123 456")
     assert(await page.evaluate(() => window.nonExtractable))
   }
-  const welcome = (voice = true, camera = true) =>
+  const welcome = (voice = true, camera = true, sync = voice) =>
     sockets.at(-1).send(
       JSON.stringify({
         type: "welcome",
         count: 1,
         voice,
         camera,
-        sync: voice,
+        sync,
         micMeter: voice,
         rejoin: true,
       }),
     )
   await pair()
   assert.deepEqual(messages, ["auth"])
+  await page.setViewportSize({ width: 320, height: 568 })
+  assert(
+    await page.locator(".digits").evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const text = range.getBoundingClientRect()
+      const box = el.getBoundingClientRect()
+      return text.height < 1.5 * parseFloat(getComputedStyle(el).lineHeight) && text.width < box.width
+    }),
+    "The six digits should fit on one line with room around them",
+  )
   welcome()
   await button("Connect with mic on").click()
   await until(
@@ -197,14 +214,70 @@ try {
   await until(() => resumed === 1, "signed resume request")
   welcome()
   await button("Unmute").waitFor()
+  await button("Start listening").waitFor()
+  assert.equal(await button("Stop listening").count(), 0)
   assert.equal(await button("Camera").getAttribute("aria-pressed"), "false")
   assert.equal(await button("Connect with mic on").count(), 0)
   assert(!messages.slice(messages.indexOf("resume")).some(Buffer.isBuffer))
+  const visibleAction = (name) =>
+    button(name).evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return (
+        box.height >= 44 &&
+        box.width >= 44 &&
+        box.left >= 0 &&
+        box.right <= innerWidth &&
+        box.bottom <= innerHeight &&
+        el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+      )
+    })
+  for (const viewport of [
+    { width: 320, height: 568 },
+    { width: 568, height: 320 },
+  ]) {
+    await page.setViewportSize(viewport)
+    assert(await visibleAction("Start listening"))
+    await button("Expand screen").click()
+    assert(await visibleAction("Start listening"))
+    await button("Exit full screen").click()
+  }
+  await page.setViewportSize({ width: 393, height: 852 })
+  const skydive = (state, id) => sockets.at(-1).send(JSON.stringify({ type: "skydive", state, id }))
+  const lastID = (prefix) =>
+    messages.findLast((data) => typeof data === "string" && data.startsWith(prefix + " "))?.split(" ")[1]
+  const turnBefore = lastID("mic")
+  await button("Start listening").click()
+  await until(() => lastID("mic") !== turnBefore, "Start listening opened a fresh microphone turn")
+  const turn = lastID("mic")
+  skydive("listening", turn)
+  await page.getByText("Skydive is listening").waitFor()
+  assert(await visibleAction("Stop listening"))
+  skydive("idle", turnBefore)
+  await button("Stop listening").click()
+  await until(() => !!lastID("stop-listening"), "stop request")
+  assert(await button("Stopping…").isDisabled())
+  assert(await page.evaluate(() => window.lastMic.readyState === "ended"))
+  const stop = lastID("stop-listening")
+  skydive("unknown", stop)
+  await button("Retry stop").click()
+  await until(() => lastID("stop-listening") !== stop, "fresh stop request")
+  assert.equal(lastID("mic"), turn, "Retry stop must never reopen the mic")
+  skydive("stopped", lastID("stop-listening"))
+  await button("Start listening").click()
+  await until(() => lastID("mic") !== turn, "restart after confirmed stop")
+  const current = lastID("mic")
+  skydive("listening", current)
+  await page.getByText("Skydive is listening").waitFor()
+  skydive("idle", current)
+  await button("Start listening").waitFor()
+  assert(await page.evaluate(() => window.lastMic.readyState === "ended"))
+  assert.equal(await button("Unmute").getAttribute("aria-pressed"), "false")
   await button("Unmute").click()
   await button("Mute").waitFor()
   sockets[1].send("voice-disabled")
   await page.getByRole("alert").waitFor()
   assert.equal((await button("Mute").count()) + (await button("Unmute").count()), 0)
+  assert.equal((await button("Start listening").count()) + (await button("Stop listening").count()), 0)
   await button("Close").click()
   await until(() => revocations === 1 && messages.includes("bye"), "signed revocation")
   assert(
@@ -231,9 +304,10 @@ try {
   await page.reload()
   await page.getByText("Session closed").waitFor()
   await pair()
-  welcome()
+  welcome(true, true, false)
   await button("Stay muted").click()
   await button("Unmute").waitFor()
+  assert.equal((await button("Start listening").count()) + (await button("Stop listening").count()), 0)
   // A page unloading may not wait on the mocked network. Exercise its
   // pagehide callback while Playwright can still inspect the request.
   await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide")))
