@@ -19,6 +19,8 @@ jobs:
     name: Test and package for Apple silicon
     runs-on: macos-15
     timeout-minutes: 25
+    outputs:
+      sha256: ${{ steps.verify.outputs.sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -52,14 +54,16 @@ jobs:
         working-directory: Host
         run: POCKETDIVE_TEST_BROWSER=1 go test -count=1 -race ./...
       - name: Verify the downloadable application
+        id: verify
         run: |
           cp dist/release.*/Pocketdive-Mac.zip Pocketdive-Tailscale-arm64.zip
           ditto -x -k Pocketdive-Tailscale-arm64.zip "$RUNNER_TEMP/extracted"
           app="$RUNNER_TEMP/extracted/Pocketdive.app"
           codesign --verify --strict --deep "$app"
           bash Mac/verify-target.sh "$app/Contents/MacOS/Pocketdive" "$app/Contents/Helpers/pocketdive-host"
-          "$app/Contents/MacOS/Pocketdive" --self-test
+          POCKETDIVE_TEST_ARCHIVE="$PWD/Pocketdive-Tailscale-arm64.zip" "$app/Contents/MacOS/Pocketdive" --self-test
           shasum -a 256 Pocketdive-Tailscale-arm64.zip >> "$GITHUB_STEP_SUMMARY"
+          echo "sha256=$(shasum -a 256 Pocketdive-Tailscale-arm64.zip | awk '{ print $1 }')" >> "$GITHUB_OUTPUT"
           git diff --exit-code
       - name: Upload verified development build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -137,3 +141,21 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 30
+
+  attest:
+    name: Attest the tested Mac archive
+    if: github.repository == 'dibstern/Pocketdive' && github.ref == 'refs/heads/tailscale-private' && github.event_name == 'push'
+    needs: [mac, iphone]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      # No checkout or project scripts in the signing job.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: Pocketdive-Tailscale-arm64.zip
+          subject-digest: sha256:${{ needs.mac.outputs.sha256 }}
+          create-storage-record: false

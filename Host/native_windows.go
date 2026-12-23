@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"github.com/kbinani/screenshot"
 	"golang.org/x/image/draw"
 	"golang.org/x/sys/windows"
@@ -113,8 +114,8 @@ func play(b []byte) bool {
 	return n == 0
 }
 
-func captureDisplay(_ uint32) []byte { return capture() }
-func cableAvailable() bool           { return false }
+func captureDisplay(context.Context, uint32, frameRequest) []byte { return capture() }
+func cableAvailable() bool                                        { return false }
 
 // Windows has no menu voice route.
 func takeRenderPeak() int { return -1 }

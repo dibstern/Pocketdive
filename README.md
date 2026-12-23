@@ -38,6 +38,21 @@ The Mac download includes the **iPhone Home Screen web app**. This option has no
 
 Mute stops the phone audio path. It cannot undo an action already taken by Skydive. Check the Mac’s input and Skydive’s microphone after stopping, especially if the phone reports an uncertain mute.
 
+## Zoom on large displays
+
+Pinch around the text you want to read, double-tap or use the zoom button. Pan with one finger. Gestures stay on the phone. When you pause, the viewer asks the Mac to capture just the visible area at higher detail. During movement the lower-resolution overview keeps panning responsive. The same viewer runs in Safari, the Home Screen app and the native iPhone app. After updating the Mac, start a fresh session and reopen the viewer.
+
+## Updates and Mac permissions
+
+Install this version from [Releases](https://github.com/dibstern/Pocketdive/releases/latest) once. Keep **Pocketdive.app** in a writable Applications folder on your Mac, either system-wide or inside your home folder. Future updates use the following controls.
+
+1. End any session. At the bottom of the Mac menu choose **Updates → Check for updates**. A separate toggle enables daily checks when you open the menu. Both options contact this fork’s public GitHub Releases. Automatic checks are off by default.
+2. To install an update from the menu, install the current [GitHub CLI](https://cli.github.com/) with Homebrew on Apple silicon and run `gh auth login` for GitHub.com once. Pocketdive uses `/opt/homebrew/bin/gh` to verify the build. You can still download releases manually without the CLI.
+3. To give future updates a consistent identity, first create or select a personal **Apple Development** certificate in Xcode Settings → Apple Accounts → Manage Certificates. With the latest release installed, choose **Updates → Set up local signing…**. Check your personal identity and choose **Sign and restart**. The app downloads this release again, verifies it, and uses the certificate in your Mac’s Keychain to sign both the helper and the app. No compiler or certificate upload is needed.
+4. When a new version is offered, choose **Install … and restart**. The update requires an idle Mac app and a verified release from this fork. A locally signed installation requires the same available certificate and matching code requirements. A plain ad hoc installation receives ad hoc updates.
+
+**Permissions depend on code identity.** Switching from ad hoc to local signing can require fresh Screen Recording and Accessibility consent once. Keeping the same certificate and bundle IDs helps macOS recognise subsequent updates. macOS can still request consent. If your certificate expires or you switch Macs, install the newest release manually and repeat signing if needed. Keep Gatekeeper and privacy protections enabled. [Apple’s code identity explanation](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
+
 ## Troubleshooting
 
 - If the QR never appears, check that both devices are visible in Tailscale and that HTTPS is enabled. The helper looks for the standard Mac app in Applications or the CLI in the usual Homebrew locations. Check `tailscale serve status --json` for a conflicting route on 9443. Pocketdive leaves existing routes alone.

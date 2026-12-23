@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
+      attestations: read
       contents: write
     steps:
       # Keep the release token separate from builds, dependencies and tests.
@@ -63,6 +64,9 @@ jobs:
           fetch_build "$mac" "$mac_digest"
           fetch_build "$phone" "$phone_digest"
           sha256sum --check SHA256SUMS.txt
+          gh attestation verify "$mac" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/tailscale-mac.yml" \
+            --source-ref refs/heads/tailscale-private --source-digest "$sha" --deny-self-hosted-runners
 
           # A pre-existing tag could point at a different source commit.
           gh api "$repo/git/matching-refs/tags/$tag" | \
@@ -80,7 +84,9 @@ jobs:
 
           [Setup and permissions]($url/blob/$sha/README.md#set-up-once) · [Pairing and security]($url/blob/$sha/TAILSCALE.md) · [Mac and iPhone tests]($url/actions/runs/$run)
 
-          This update fits pairing digits in the entry field and shows green Start listening when synced Skydive is idle. Tests used simulated devices. Check your real display, microphone and Tailscale connection before relying on them.
+          Zoom now requests a fresh crop of the visible part of your Mac display. Use **Updates → Check for updates** for future builds. Verified installation uses the GitHub CLI. For a consistent Mac identity, see [local signing and updates]($url/blob/$sha/README.md#updates-and-mac-permissions).
+
+          Tests used simulated devices. Check your real display, microphone and Tailscale connection before relying on them.
 
           Mac SHA-256 \`$mac_digest\`
 

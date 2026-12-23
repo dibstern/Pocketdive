@@ -5,42 +5,90 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudio/CoreAudio.h>
 #import <ImageIO/ImageIO.h>
+#include <math.h>
 #include <stdatomic.h>
 
+// Accessed under displayLock in native_darwin.go. Cache the filter only.
+// A new configuration per screenshot leaves no crop on a later overview.
 static SCContentFilter *filter;
-static SCStreamConfiguration *cfg;
 static CGDirectDisplayID chosen;
-void *grab(int *size, unsigned int requested) {
+static CGSize chosenSize;
+
+int prepareDisplay(unsigned int requested, int *width, int *height) {
  @autoreleasepool {
-  if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) return NULL;
+  if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) return 0;
   CGDirectDisplayID target=requested ? requested : CGMainDisplayID();
-  if(chosen!=target){[filter release];[cfg release];filter=nil;cfg=nil;chosen=target;}
+  if (!CGDisplayIsActive(target)) return 0;
+  CGSize size=CGDisplayBounds(target).size;
+  if (chosen!=target || !CGSizeEqualToSize(chosenSize,size)) {
+   [filter release]; filter=nil;
+   chosen=target; chosenSize=size;
+  }
   if (!filter) {
    dispatch_semaphore_t done=dispatch_semaphore_create(0);
    [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *content,NSError *e){
-    for(SCDisplay *d in content.displays) if(d.displayID==target) {
+    for (SCDisplay *d in content.displays) if (d.displayID==target) {
      filter=[[SCContentFilter alloc] initWithDisplay:d excludingWindows:@[]];
-     cfg=[[SCStreamConfiguration alloc] init];cfg.width=MIN(d.width,1280);cfg.height=cfg.width*d.height/d.width;cfg.showsCursor=YES;
+     break;
     }
     dispatch_semaphore_signal(done);
    }];
-   dispatch_semaphore_wait(done,DISPATCH_TIME_FOREVER);dispatch_release(done);
-   if(!filter)return NULL;
+   dispatch_semaphore_wait(done,DISPATCH_TIME_FOREVER); dispatch_release(done);
+   if (!filter) return 0;
+  }
+  CGSize points=filter.contentRect.size;
+  CGFloat scale=filter.pointPixelScale;
+  CGFloat w=floor(points.width*scale), h=floor(points.height*scale);
+  if (!(scale>0 && w>=20 && h>=20 && w<=65536 && h<=65536)) {
+   [filter release]; filter=nil; return 0;
+  }
+  *width=(int)w; *height=(int)h;
+  return 1;
+ }
+}
+
+static NSData *displayJPEG(CGImageRef image, double quality) {
+ NSMutableData *data=[NSMutableData data];
+ CGImageDestinationRef dst=CGImageDestinationCreateWithData((CFMutableDataRef)data,CFSTR("public.jpeg"),1,NULL);
+ if (!dst) return nil;
+ CGImageDestinationAddImage(dst,image,(CFDictionaryRef)@{(id)kCGImageDestinationLossyCompressionQuality:@(quality)});
+ BOOL ok=CGImageDestinationFinalize(dst);
+ CFRelease(dst);
+ return ok ? data : nil;
+}
+
+void *grab(int *size, int detail, int x, int y, int width, int height, int outWidth, int outHeight, int limit) {
+ @autoreleasepool {
+  if (!filter || !CGDisplayIsActive(chosen) || !CGSizeEqualToSize(CGDisplayBounds(chosen).size,chosenSize)) return NULL;
+  SCStreamConfiguration *cfg=[[[SCStreamConfiguration alloc] init] autorelease];
+  cfg.width=outWidth; cfg.height=outHeight; cfg.showsCursor=YES;
+  if (detail) {
+   // ScreenCaptureKit expects points relative to this display, even if its
+   // desktop origin is negative. Never address a neighbouring display.
+   CGFloat scale=filter.pointPixelScale;
+   CGSize points=filter.contentRect.size;
+   CGRect bounds=CGRectMake(0,0,points.width,points.height);
+   CGRect region=CGRectMake(x/scale,y/scale,width/scale,height/scale);
+   if (!CGRectContainsRect(bounds,region) || CGRectIsEmpty(region)) return NULL;
+   cfg.sourceRect=region;
   }
   __block CGImageRef img=NULL;
   dispatch_semaphore_t done=dispatch_semaphore_create(0);
   [SCScreenshotManager captureImageWithFilter:filter configuration:cfg completionHandler:^(CGImageRef result,NSError *e){
-   if(result)img=CGImageRetain(result);
+   if (result && !e) img=CGImageRetain(result);
    dispatch_semaphore_signal(done);
   }];
-  dispatch_semaphore_wait(done,DISPATCH_TIME_FOREVER);dispatch_release(done);
-  if(!img){[filter release];filter=nil;[cfg release];cfg=nil;return NULL;}
-  NSMutableData *data=[NSMutableData data];
-  CGImageDestinationRef dst=CGImageDestinationCreateWithData((CFMutableDataRef)data,CFSTR("public.jpeg"),1,NULL);
-  CGImageDestinationAddImage(dst,img,(CFDictionaryRef)@{(id)kCGImageDestinationLossyCompressionQuality:@0.64});
-  BOOL ok=CGImageDestinationFinalize(dst);CFRelease(dst);CGImageRelease(img);
-  if(!ok)return NULL;
-  *size=(int)data.length;void *p=malloc(*size);if(p)memcpy(p,data.bytes,*size);return p;
+  dispatch_semaphore_wait(done,DISPATCH_TIME_FOREVER); dispatch_release(done);
+  if (!img) { [filter release]; filter=nil; return NULL; }
+  // Fine strokes need a higher quality than the overview. If dense content
+  // exceeds the wire limit, re-encode this exact crop without recapturing.
+  NSData *data=displayJPEG(img,detail ? 0.92 : 0.64);
+  if (detail && data.length>limit) data=displayJPEG(img,0.72);
+  if (data.length>limit) data=displayJPEG(img,0.44);
+  CGImageRelease(img);
+  if (!data.length || data.length>limit) return NULL;
+  *size=(int)data.length; void *p=malloc(*size); if(p) memcpy(p,data.bytes,*size);
+  return p;
  }
 }
 // Route only to BlackHole 2ch. Never intentionally use the default speakers.

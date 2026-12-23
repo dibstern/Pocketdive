@@ -26,6 +26,8 @@ type Welcome = {
   rejoin?: boolean
   camera?: boolean
 }
+// Coordinates on the selected display, in ten-thousandths of its extent.
+export type Region = { x: number; y: number; width: number; height: number }
 export class Pocket {
   private sync = false
   private pendingStop = ""
@@ -37,6 +39,13 @@ export class Pocket {
   private selected = 0
   private view?: HTMLImageElement
   private url = ""
+  supportsDetail = false
+  private detail?: HTMLImageElement
+  private detailURL = ""
+  private region?: Region
+  private serial = 0
+  private marker?: number
+  private pending?: { serial: number; region?: Region; decoding?: HTMLImageElement }
   private parts: ArrayBuffer[] = []
   private length = 0
   private heartbeat?: number
@@ -75,7 +84,21 @@ export class Pocket {
         }
         if (data === "screen-error") {
           this.lastFrame = Date.now()
+          const crop = this.pending?.region
+          this.pending = this.marker = undefined
+          if (crop) {
+            // Retry the overview before treating a failed crop as loss of capture.
+            this.focus()
+            this.requestFrame()
+            return
+          }
           return this.warn("Allow screen sharing in Pocketdive on your Mac, then reconnect.")
+        }
+        if (this.supportsDetail && typeof data === "string" && data.startsWith("detail ")) {
+          const serial = /^detail ([1-9][0-9]{0,9})$/.exec(data)?.[1]
+          if (!serial || +serial > 2147483647 || this.marker !== undefined || this.length) return this.end()
+          this.marker = +serial
+          return
         }
         if (data === "muted") {
           if (this.mic) this.muted()
@@ -135,6 +158,7 @@ export class Pocket {
             msg.count <= 16
           ) {
             this.live = true
+            this.supportsDetail = msg.detail === true
             this.lastPong = Date.now()
             this.heartbeat = window.setInterval(() => {
               if (Date.now() - this.lastPong > 15000) return this.lost()
@@ -200,11 +224,40 @@ export class Pocket {
     this.requestFrame()
   }
   private requestFrame() {
-    if (!this.view || this.closed || !this.live || document.hidden) return
+    if (!this.view || this.closed || !this.live || document.hidden || this.pending) return
     this.lastRequest = Date.now()
+    if (this.detail) {
+      // Each response consumes exactly one request, including stale crops.
+      const region = this.region
+      if (region) this.serial = (this.serial % 2147483647) + 1
+      this.pending = { serial: region ? this.serial : 0, region }
+      if (region) {
+        const { x, y, width, height } = region
+        this.send(["detail", this.selected, this.serial, x, y, width, height].join(" "))
+        return
+      }
+    }
     this.send("frame " + this.selected)
   }
-  attach = (index: number, element: HTMLImageElement | null) => {
+  focus(region?: Region) {
+    const detail = this.detail
+    if (!detail || this.region === region) return
+    this.region = region
+    detail.hidden = true
+    detail.onload = detail.onerror = null
+    detail.removeAttribute("src")
+    URL.revokeObjectURL(this.detailURL)
+    this.detailURL = ""
+    // A decode can be abandoned immediately. Drain outstanding network
+    // chunks before requesting the next region on the same connection.
+    if (this.pending?.decoding === detail) this.pending = undefined
+    this.requestFrame()
+  }
+  attach = (index: number, element: HTMLImageElement | null, detail?: HTMLImageElement | null) => {
+    this.view = undefined
+    this.focus()
+    this.detail = this.supportsDetail && element && detail ? detail : undefined
+    this.pending = undefined
     this.view = element || undefined
     this.selected = index
     if (element) {
@@ -216,6 +269,7 @@ export class Pocket {
     if (!(data instanceof ArrayBuffer) || data.byteLength < 3 || data.byteLength > 12290) return this.end()
     const msg = new Uint8Array(data)
     if (msg[0] !== this.selected || !this.view) {
+      if (msg[1] === 1) this.marker = undefined
       this.parts = []
       this.length = 0
       return
@@ -224,15 +278,33 @@ export class Pocket {
     if (this.length > 2097152) return this.end()
     this.parts.push(data.slice(2))
     if (msg[1] !== 1) return
-    this.lastFrame = Date.now()
-    const next = URL.createObjectURL(new Blob(this.parts, { type: "image/jpeg" }))
+    const parts = this.parts
     this.parts = []
     this.length = 0
-    URL.revokeObjectURL(this.url)
-    this.url = next
-    const target = this.view
-    target.onload = target.onerror = () => {
-      if (target === this.view && next === this.url) this.requestFrame()
+    const marker = this.marker
+    this.marker = undefined
+    const pending = this.pending
+    if (pending?.decoding || (this.detail && !pending) || (marker ?? 0) !== (pending?.serial ?? 0)) return
+    this.lastFrame = Date.now()
+    const crop = pending?.region
+    if (crop && crop !== this.region) {
+      this.pending = undefined
+      return this.requestFrame()
+    }
+    const target = crop ? this.detail! : this.view
+    const next = URL.createObjectURL(new Blob(parts, { type: "image/jpeg" }))
+    URL.revokeObjectURL(crop ? this.detailURL : this.url)
+    if (crop) this.detailURL = next
+    else this.url = next
+    if (pending) pending.decoding = target
+    target.onload = target.onerror = (event) => {
+      if (this.closed || this.pending !== pending) return
+      if (crop) {
+        if (this.region !== crop || next !== this.detailURL) return
+        target.hidden = typeof event === "string" || event.type !== "load"
+      } else if (target !== this.view || next !== this.url) return
+      this.pending = undefined
+      this.requestFrame()
     }
     target.src = next
   }
@@ -410,7 +482,7 @@ export class Pocket {
     clearInterval(this.heartbeat)
     this.stopMic()
     this.stopCamera()
-    this.view = undefined
+    this.attach(this.selected, null)
     this.parts = []
     if (this.images) this.images.onmessage = null
     URL.revokeObjectURL(this.url)

@@ -2,9 +2,9 @@
 
 The [Mac build workflow](.github/workflows/tailscale-mac.yml) runs on pushes to `tailscale-private`. Each successful build produces temporary Mac and iPhone artifacts. A change to just the release file skips a redundant rebuild. To publish a selected build to [Releases](https://github.com/dibstern/Pocketdive/releases), update [the release file](.github/tailscale-release.json) on that branch in a separate commit.
 
-1. Pick a successful **Pocketdive for Tailscale** push run. Review its commit and tests. Use its numeric run ID from the URL and both SHA-256 checksums from its summary.
-2. Set `run_id`, `sha256` (Mac) and `iphone_sha256` to those values. Set `tag` to a fresh name such as `tailscale-v0.5.3-2`. This makes both assets public in the latest personal release. The Mac app is ad hoc signed without notarization. The iPhone build is unsigned.
-3. Push the file before the artifact expires. The [release workflow](.github/workflows/tailscale-release.yml) verifies the original run and both digests, then publishes the same bytes with a checksum file. It tags the tested source commit. It rejects existing tags. Confirm the download and tag in Releases.
+1. Before building, increment the Mac bundle version and set **PocketdiveRelease** in Mac/Info.plist to the planned release tag. Pick a successful **Pocketdive for Tailscale** push run including the separate GitHub attestation job. Review its commit and tests. Use its numeric run ID from the URL and both SHA-256 checksums from its summary.
+2. Set `run_id`, `sha256` (Mac) and `iphone_sha256` to those values. Set `tag` to a fresh name such as `tailscale-v0.5.3-3`. This makes both assets public in the latest personal release. The Mac app is ad hoc signed without notarization. The iPhone build is unsigned.
+3. Push the file before the artifact expires. The [release workflow](.github/workflows/tailscale-release.yml) verifies the original run, both digests and Mac build provenance, then publishes the same bytes with a checksum file. It tags the tested source commit. It rejects existing tags. Confirm the download and tag in Releases.
 
 ## Upstream reference for Pocketdive 0.5.3
 

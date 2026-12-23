@@ -16,6 +16,7 @@ import (
 	"io"
 	"math/big"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -256,7 +257,8 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 		}
 	}
 	err = servePocket(ctx, cancel, demo, viewOnly, ids, pocketOutput{
-		text: channel.SendText, picture: pictures.Send, buffered: pictures.BufferedAmount,
+		text: channel.SendText, buffered: pictures.BufferedAmount,
+		picture: func(_ int, data []byte) error { return pictures.Send(data) },
 	}, packets, photos, secret, voice, confirmed)
 	cancel()
 	if !errors.Is(err, transportLost) || parent.Err() != nil {
@@ -301,27 +303,31 @@ func verifyPhone(ctx context.Context, send func(string) error, approvals <-chan 
 // camera decoder, frame pacing and microphone safety checks.
 type pocketOutput struct {
 	text     func(string) error
-	picture  func([]byte) error
+	picture  func(int, []byte) error
 	buffered func() uint64
 	private  bool
 	camera   bool
 }
 
-func sendPicture(send func([]byte) error, id int, b []byte) error {
-	if len(b) == 0 || len(b) > 2*1024*1024 {
+func (out pocketOutput) sendPicture(ctx context.Context, request frameRequest, b []byte) error {
+	if len(b) == 0 || len(b) > maxPicture {
 		return errors.New("display unavailable")
 	}
 	for len(b) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		n := min(pictureChunk, len(b))
 		packet := make([]byte, n+2)
-		packet[0] = byte(id)
+		packet[0] = byte(request.index)
 		if n == len(b) {
 			packet[1] = 1
 		}
 		copy(packet[2:], b[:n])
-		if err := send(packet); err != nil {
+		if err := out.picture(request.serial, packet); err != nil {
 			return err
 		}
+		request.serial = 0 // Only the first chunk carries a detail marker.
 		b = b[n:]
 	}
 	return nil
@@ -342,20 +348,23 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 	}
 	driver := !viewOnly && (demo || cableAvailable())
 	welcome := map[string]any{"type": "welcome", "count": len(ids), "camera": !out.private || out.camera, "voice": driver, "micMeter": driver, "rejoin": true, "sync": driver && voice.enabled}
-	if !out.private {
+	detail := out.private && (demo || runtime.GOOS == "darwin")
+	if detail {
+		welcome["detail"] = true
+	} else if !out.private {
 		welcome["resume"] = resume
 	}
 	info, _ := json.Marshal(welcome)
 	send(string(info))
 	// Limit capture to one outstanding frame. A slow phone cannot grow a queue.
-	requests := make(chan int, 1)
+	requests := make(chan frameRequest, 1)
 	go func() {
 		var last time.Time
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case index := <-requests:
+			case request := <-requests:
 				if wait := time.Until(last.Add(time.Second / 15)); wait > 0 {
 					time.Sleep(wait)
 				}
@@ -364,17 +373,23 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 				}
 				last = time.Now()
 				var frame []byte
-				if demo {
-					frame = fake(.35+.3*float64(index), .5)
-				} else {
-					frame = captureDisplay(ids[index])
+				switch {
+				case demo && out.private:
+					frame = syntheticDisplay(request)
+				case demo:
+					frame = fake(.35+.3*float64(request.index), .5)
+				default:
+					frame = captureDisplay(ctx, ids[request.index], request)
 				}
-				if len(frame) == 0 {
+				if ctx.Err() != nil {
+					return
+				}
+				if len(frame) == 0 || len(frame) > maxPicture {
 					emit("error", "screen")
 					send("screen-error")
 					continue
 				}
-				if ctx.Err() != nil || out.buffered() > 3*1024*1024 || sendPicture(out.picture, index, frame) != nil {
+				if out.buffered() > 3*1024*1024 || out.sendPicture(ctx, request, frame) != nil {
 					cancel()
 					return
 				}
@@ -519,13 +534,13 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 					pending = id
 					emit("stop-listening", id)
 
-				case strings.HasPrefix(msg, "frame "):
-					index, err := strconv.Atoi(strings.TrimPrefix(msg, "frame "))
-					if err != nil || index < 0 || index >= len(ids) {
+				case strings.HasPrefix(msg, "frame "), strings.HasPrefix(msg, "detail "):
+					request, ok := parseFrame(msg, len(ids), detail)
+					if !ok {
 						return pairingFailed
 					}
 					select {
-					case requests <- index:
+					case requests <- request:
 					default:
 					}
 				default:

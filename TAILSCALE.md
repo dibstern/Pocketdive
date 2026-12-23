@@ -12,6 +12,18 @@ Every HTTP request must come over loopback with the expected hostname, forwarded
 
 Tailscale terminates HTTPS on the Mac. Its network may use encrypted relays. Other processes on the Mac can imitate loopback headers, so local approval and proof of possession remain necessary. The Mac, phone, Tailscale installation, browser, build dependencies and code served from this origin must be trusted. Never reuse this origin for unrelated sites. A compromised browser tab or same-origin script could use the signing key while the session is active. Pocketdive intentionally makes no recordings. Skydive, other applications and the operating system have their own behaviour and data policies.
 
+## Sharp zoom
+
+The phone initially receives a JPEG overview capped at 1,280 pixels wide. Only an approved private session advertising detail support accepts a region request. Once gestures settle, the client maps the visible image back to the selected display. Coordinates are fractions of this display, independent of the position of other monitors. The Mac checks the bounds and captures a new rectangle in display points with ScreenCaptureKit at up to the display’s pixel density. The detail image is capped at 2,560 pixels wide, 3.5 million pixels and 2 MiB per frame. Elapsed network and capture time affect how soon fine text resolves. Zoom past the source resolution cannot reveal extra detail.
+
+The same request loop handles the overview and the crop. A sequence number prevents old responses from replacing a newer crop. Resetting zoom or changing orientation drops the overlay. No pointer event, keystroke or absolute desktop position is sent to the Mac.
+
+## Updating the Mac
+
+Checking for updates contacts the GitHub Releases API. Installing checks the archive hash and runs [GitHub’s attestation verifier](https://cli.github.com/manual/gh_attestation_verify) against this repository, the tested commit, the Tailscale build workflow and its branch. Self-hosted runners are rejected. The app checks archive contents before extraction, verifies both code signatures, and swaps app folders only after validation. If the new process cannot launch it attempts to swap back. An update never authorises a sharing session.
+
+An attestation identifies the origin of a build. Anyone who can change this fork’s trusted branch and workflow could change what gets built. Protect the GitHub account and review releases before installation. Local signing is optional. It uses a selected Apple Development certificate on this Mac. It does not notarise this build or give anyone the right to redistribute a personally signed copy.
+
 ## Pair once, reconnect with short-lived proofs
 
 The design borrows the separation of pairing, authenticated sessions and single-use connection credentials from T3 Code. This is a Pocketdive protocol and does not implement OAuth or DPoP.

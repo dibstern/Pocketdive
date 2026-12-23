@@ -44,6 +44,7 @@ struct PairingCodeField: View {
 
 struct Panel: View {
   @ObservedObject var m: Model
+  @AppStorage("checkForUpdates") private var checkDaily = false
   @State private var terms = false
   @State private var accessHelp = false
 
@@ -75,7 +76,13 @@ struct Panel: View {
       }.frame(width: 358, height: 150).clipped()
 
       VStack(alignment: .leading, spacing: 14) {
-        if m.connected {
+        if m.installingUpdate {
+          HStack {
+            ProgressView().controlSize(.small)
+            Text("Checking and installing the update…")
+          }
+          detail("Pocketdive will reopen automatically. No session will start.")
+        } else if m.connected {
           live
         } else if m.ended {
           Text("Session closed").font(.title3.bold())
@@ -90,11 +97,33 @@ struct Panel: View {
         if !m.notice.isEmpty {
           Text(m.notice).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
+        if m.updateIdle && !m.installingUpdate {
+          if let release = m.availableUpdate {
+            action("Install \(release.tag.dropFirst(11)) and restart", "arrow.down.circle") { m.installUpdate() }
+              .disabled(m.checkingUpdate)
+            detail("Requires a signed-in GitHub CLI. macOS may ask for permissions again.")
+          }
+          if !m.updateMessage.isEmpty { detail(m.updateMessage) }
+        }
         Divider()
         HStack {
-          Text("One phone · No time limit").foregroundStyle(.secondary)
+          if m.updateIdle && !m.installingUpdate {
+            Menu {
+              Button("Check for updates") { m.checkForUpdates() }.disabled(m.checkingUpdate)
+              Toggle("Check GitHub daily when opened", isOn: $checkDaily)
+                .onChange(of: checkDaily) { _, enabled in
+                  if enabled { m.checkForUpdates() }
+                }
+              Button("Set up local signing…") { m.chooseSigningIdentity() }.disabled(m.checkingUpdate)
+              Button("View releases on GitHub") { NSWorkspace.shared.open(MacRelease.releases) }
+            } label: {
+              Text(m.checkingUpdate ? "Checking…" : "Updates · " + String(MacRelease.installed.dropFirst(11)))
+            }.menuStyle(.borderlessButton).fixedSize()
+          } else {
+            Text("One phone · No time limit").foregroundStyle(.secondary)
+          }
           Spacer()
-          Button("Quit Pocketdive") { NSApp.terminate(nil) }.buttonStyle(.plain).foregroundStyle(.secondary)
+          Button("Quit Pocketdive") { NSApp.terminate(nil) }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(m.installingUpdate)
         }
       }.padding(19)
     }.frame(width: 358).background(ink).foregroundStyle(.white).preferredColorScheme(.dark)

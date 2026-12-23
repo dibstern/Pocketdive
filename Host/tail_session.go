@@ -278,14 +278,23 @@ type tailSocket struct {
 	mu sync.Mutex
 }
 
-func (s *tailSocket) write(kind int, data []byte) error {
+func (s *tailSocket) write(kind, serial int, data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = s.c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	// Pair the marker with the first chunk under one lock. Subsequent
+	// chunks yield to control traffic, including mute and heartbeats.
+	if serial != 0 {
+		if err := s.c.WriteMessage(websocket.TextMessage, []byte("detail "+strconv.Itoa(serial))); err != nil {
+			return err
+		}
+	}
 	return s.c.WriteMessage(kind, data)
 }
-func (s *tailSocket) text(msg string) error     { return s.write(websocket.TextMessage, []byte(msg)) }
-func (s *tailSocket) picture(data []byte) error { return s.write(websocket.BinaryMessage, data) }
+func (s *tailSocket) text(msg string) error { return s.write(websocket.TextMessage, 0, []byte(msg)) }
+func (s *tailSocket) picture(serial int, data []byte) error {
+	return s.write(websocket.BinaryMessage, serial, data)
+}
 
 func (h *tailSession) socket(w http.ResponseWriter, r *http.Request) {
 	// Gorilla also checks Origin against Host. Both were checked exactly above.

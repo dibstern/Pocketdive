@@ -14,6 +14,10 @@ func makeCode(_ invitation: String) -> NSImage? {
   return NSImage(cgImage: cg, size: img.extent.size)
 }
 @MainActor final class Model: ObservableObject {
+  @Published var checkingUpdate = false
+  @Published var installingUpdate = false
+  @Published var availableUpdate: MacRelease?
+  @Published var updateMessage = ""
   @Published var browser = false
   @Published var pocket = false
   @Published var pairing = false
@@ -182,6 +186,7 @@ func makeCode(_ invitation: String) -> NSImage? {
       ended = false
       refreshDisplays()
       refreshDevices()
+      checkForUpdates(automatic: true)
     }
   }
   var canApprove: Bool {
@@ -211,7 +216,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   func startPocket() {
-    guard !testMode, popoverOpen, !pocket, child == nil, stopping == nil, !connected, !installingMic else { return }
+    guard !testMode, !installingUpdate, popoverOpen, !pocket, child == nil, stopping == nil, !connected, !installingMic else { return }
     refresh()
     guard let args = sessionArguments, CGDisplayIsActive(selectedDisplay) != 0 else {
       notice = "Choose a Tailscale device and check your display permissions, then try again."
@@ -547,7 +552,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   func checkSetup() {
-    guard !testMode, popoverOpen, child == nil, !installingMic, permissionWait == nil else { return }
+    guard !testMode, !installingUpdate, popoverOpen, child == nil, !installingMic, permissionWait == nil else { return }
     if allowVoice && autoListen && !skydiveOK {
       if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty { opened() }
     } else if !screenOK {
@@ -565,6 +570,13 @@ func makeCode(_ invitation: String) -> NSImage? {
   func applicationDidFinishLaunching(_ n: Notification) {
     model.testMode = CommandLine.arguments.contains("--self-test")
     if model.testMode {
+      do {
+        try MacRelease.selfTest()
+        print("PASS: update metadata, archive policy and atomic replacement with rollback")
+      } catch {
+        print("FAIL: Mac update checks")
+        exit(1)
+      }
       model.startNativeTest()
       DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
         let m = self.model
@@ -694,6 +706,9 @@ func makeCode(_ invitation: String) -> NSImage? {
   func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     if !pop.isShown { toggle() }
     return true
+  }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    model.installingUpdate ? .terminateCancel : .terminateNow
   }
   func applicationWillTerminate(_ n: Notification) { model.stop() }
 }

@@ -1036,6 +1036,10 @@ h3 svg {
   pointer-events: none;
   overflow: visible;
 }
+.viewport > img.detail {
+  position: absolute;
+  pointer-events: none;
+}
 .screenVideo img,
 .screenVideo video {
   width: auto;

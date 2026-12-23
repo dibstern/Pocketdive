@@ -34,6 +34,14 @@ let stage = "open"
 try {
   const page = await browser.newPage({ ignoreHTTPSErrors: true, isMobile: true, hasTouch: true })
   const errors = []
+  const detailRequests = []
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      if (typeof payload === "string" && payload.startsWith("detail ")) {
+        detailRequests.push(payload.split(" ").slice(1).map(Number))
+      }
+    }),
+  )
   page.on("pageerror", () => errors.push("page error"))
   page.on("response", (r) => {
     if (r.url().startsWith("blob:" + origin + "/")) return
@@ -78,6 +86,37 @@ try {
   stage = "display"
   await page.waitForFunction(() => document.querySelector("img[alt='Shared Mac display']")?.naturalWidth > 0)
   assert.equal(await button("Camera").count(), 0)
+  stage = "sharp zoom on a 5K display"
+  const overview = page.getByAltText("Shared Mac display")
+  assert.equal(await overview.evaluate((img) => img.naturalWidth), 1280)
+  assert.equal(detailRequests.length, 0)
+  await button("Zoom in").click()
+  const detail = page.locator("img.detail")
+  await detail.waitFor({ state: "visible" })
+  stage = "check initial detail size"
+  const [display, serial, x, y, width, height] = detailRequests.at(-1)
+  assert.equal(display, 0)
+  assert(serial > 0 && x > 0 && y >= 0 && width >= 500 && height >= 500)
+  assert(x + width <= 10000 && y + height <= 10000)
+  // At 2.5x a full-width physical capture has 2048 source pixels
+  // before the 3.5 MP cap. A scaled-up overview has only 512.
+  assert(await detail.evaluate((img) => img.naturalWidth > 1600))
+  const box = await page.locator(".viewport").boundingBox()
+  const center = [box.x + box.width / 2, box.y + box.height / 2]
+  stage = "move the zoomed display"
+  await page.mouse.move(...center)
+  await page.mouse.down()
+  await page.mouse.move(center[0] - box.width * 0.3, center[1], { steps: 3 })
+  await page.mouse.up()
+  await page.waitForFunction(() => document.querySelector("img.detail")?.hidden === false)
+  assert(detailRequests.at(-1)[2] > x)
+  assert(detailRequests.at(-1)[1] > serial)
+  stage = "reset zoom"
+  await button("Reset zoom").click()
+  await detail.waitFor({ state: "hidden" })
+  await page.waitForFunction(() => !document.querySelector("img.detail")?.getAttribute("src"))
+  stage = "check voice after zoom"
+  await button("Mute").waitFor()
   stage = "Mac voice revocation"
   process.stdout.write("mute\n")
   await page.getByText("Voice was turned off on your Mac.").waitFor()
