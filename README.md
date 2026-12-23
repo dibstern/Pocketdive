@@ -6,8 +6,8 @@ The Mac menu in this fork uses **Tailscale Serve only**. The upstream download, 
 
 ## Download for Apple silicon
 
-1. On a Mac with Apple silicon and macOS 14 or later, sign in to GitHub and open the latest successful **Pocketdive for Tailscale** [build on this branch](https://github.com/dibstern/Pocketdive/actions?query=branch%3Atailscale-private+is%3Asuccess).
-2. Under **Artifacts**, download **Pocketdive-Tailscale-arm64.zip**. GitHub keeps each build for 30 days. The run summary includes a SHA-256 checksum. You can compare it with `shasum -a 256 ~/Downloads/Pocketdive-Tailscale-arm64.zip` before opening the archive.
+1. On a Mac with Apple silicon and macOS 14 or later, open [Releases](https://github.com/dibstern/Pocketdive/releases) and find the latest personal Tailscale build.
+2. Under **Assets**, download [Pocketdive-Tailscale-arm64.zip](https://github.com/dibstern/Pocketdive/releases/latest/download/Pocketdive-Tailscale-arm64.zip). To verify the file before opening it, compare `shasum -a 256 ~/Downloads/Pocketdive-Tailscale-arm64.zip` with the SHA-256 in the release notes.
 3. Quit any previous copy. Unzip the download, drag **Pocketdive.app** into Applications and open it. The development build is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple’s guidance](https://support.apple.com/en-au/guide/mac-help/mh40617/mac) and only allow this app if you trust this build. Keep Gatekeeper enabled.
 
 The app includes the phone interface and host. You can skip the build scripts entirely.
@@ -15,7 +15,7 @@ The app includes the phone interface and host. You can skip the build scripts en
 ## Set up once
 
 1. Install [Tailscale](https://tailscale.com/download) on your Mac and phone. Sign both in with the same user account on the same tailnet. Keep both devices untagged. No Tailscale API key or phone name is required.
-2. Enable [MagicDNS](https://tailscale.com/docs/features/magicdns) and [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) in the tailnet. Certificate transparency logs disclose the Mac’s DNS name. Choose a neutral device name before enabling HTTPS if this matters to you.
+2. Open [Tailscale’s DNS settings](https://console.tailscale.com/admin/dns). Check **MagicDNS** and **HTTPS Certificates**. If you see **Enable MagicDNS** or **Enable HTTPS**, that feature is off. Both settings apply to the tailnet. [MagicDNS](https://tailscale.com/docs/features/magicdns) gives devices names on the private network. Serve obtains the Mac’s [HTTPS certificate](https://tailscale.com/docs/how-to/set-up-https-certificates) automatically. The full name on each issued certificate appears in permanent public Certificate Transparency logs. Choose a neutral Mac name first. The phone needs no certificate to view the Mac.
 3. Check the phone can reach the Mac on **TCP 9443** in your tailnet policy. Restrict that port to your phone where possible. Tailscale grants are additive, so review broad existing grants too. Leave port 9443 free on this Mac. Pocketdive manages a [foreground Serve proxy](https://tailscale.com/docs/features/tailscale-serve) during pairing and sharing. Never enable Funnel or expose a local helper port.
 
 ## Connect and disconnect

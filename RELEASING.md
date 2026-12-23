@@ -1,4 +1,14 @@
-> **Upstream reference for Pocketdive 0.5.3.** The Mac menu in this fork uses a separate Tailscale-only phone client. See [setup and controls](README.md) and [private pairing, permissions and testing](TAILSCALE.md) for this build. Public hosting, TURN and native menu instructions below apply to the upstream version.
+# Personal Tailscale builds
+
+The [Mac build workflow](.github/workflows/tailscale-mac.yml) runs on pushes to `tailscale-private`. Each successful run produces a temporary Actions artifact. To publish a selected build to [Releases](https://github.com/dibstern/Pocketdive/releases), update [the release file](.github/tailscale-release.json) on that branch in a separate commit.
+
+1. Pick a successful **Pocketdive for Tailscale** push run. Review its commit and tests. Use its numeric run ID from the URL and the ZIP’s SHA-256 from its summary.
+2. Set `run_id` and `sha256` to those values. Set `tag` to a fresh name such as `tailscale-v0.5.3-2`. Publishing makes the ZIP public and marks it as the latest personal build. These builds use ad hoc signatures and have no Apple notarization.
+3. Push the file before the artifact expires. The [release workflow](.github/workflows/tailscale-release.yml) verifies the original run and ZIP digest, then publishes the same bytes with a checksum. It tags the tested source commit. It rejects existing tags. Confirm the download and tag in Releases.
+
+## Upstream reference for Pocketdive 0.5.3
+
+The remaining checklist is for the upstream project. See [setup and controls](README.md) and [private pairing, permissions and testing](TAILSCALE.md) for this fork.
 
 # Release checklist
 
