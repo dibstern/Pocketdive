@@ -1,3 +1,5 @@
+> **Upstream reference for Pocketdive 0.5.3.** The Mac menu in this fork uses a separate Tailscale-only phone client. See [setup and controls](../README.md) and [private pairing, permissions and testing](../TAILSCALE.md) for this build. Public hosting, TURN and native menu instructions below apply to the upstream version.
+
 # Pocketdive in your phone’s browser
 
 Start in the [Mac menu](../README.md). Open Pocketdive, scan the menu QR with your iPhone camera and tap the link. Enter the six digits from your phone in the Mac menu. New scans require Mac 0.5 or later for this protection. The phone shows the main screen first, offers all displays available at pairing and sends voice or camera only when enabled. Hiding the page stops phone capture. Mac 0.5 keeps the pairing active across network changes, phone suspension and same-tab phone reloads. Keep the Mac awake. There is no Mac audio return.

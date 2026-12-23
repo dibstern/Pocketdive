@@ -1,6 +1,7 @@
 node_modules/
 .vercel/
 dist/
+dist-private/
 .env*
 .DS_Store
 test-results/

@@ -1,6 +1,10 @@
 # Security policy
 
-Use the latest build from main. The first menu release with local phone verification is 0.5.0. Earlier versions treat a scanned QR as authority to view the Mac and should be retired.
+For this fork, build the [Tailscale branch](README.md) and review its [session and permission model](TAILSCALE.md). The public website, native invitations and TURN enrolment are outside the private menu flow.
+
+**Upstream reference**
+
+The first menu release with local phone verification is 0.5.0. Earlier versions treat a scanned QR as authority to view the Mac and should be retired.
 
 ## Report privately
 

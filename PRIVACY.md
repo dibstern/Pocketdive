@@ -1,3 +1,5 @@
+> **Upstream reference for Pocketdive 0.5.3.** The Mac menu in this fork uses a separate Tailscale-only phone client. See [setup and controls](README.md) and [private pairing, permissions and testing](TAILSCALE.md) for this build. Public hosting, TURN and native menu instructions below apply to the upstream version.
+
 # What Pocketdive shares
 
 Pair your own devices in person. Keep the QR code private. Only type digits you can see on the phone in your hand. Anyone you approve can see what you share, including notifications and passwords that appear on screen. Voice commands can cause Skydive to take actions using accounts already signed in on your Mac.

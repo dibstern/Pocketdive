@@ -255,7 +255,9 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 			}
 		}
 	}
-	err = servePocket(ctx, cancel, demo, viewOnly, ids, channel, pictures, packets, photos, secret, voice, confirmed)
+	err = servePocket(ctx, cancel, demo, viewOnly, ids, pocketOutput{
+		text: channel.SendText, picture: pictures.Send, buffered: pictures.BufferedAmount,
+	}, packets, photos, secret, voice, confirmed)
 	cancel()
 	if !errors.Is(err, transportLost) || parent.Err() != nil {
 		// Tell Safari that an intentional stop must not start a recovery.
@@ -267,7 +269,7 @@ func connectPocket(parent context.Context, room *pocketRoom, qr, secret string, 
 	return err
 }
 
-// Only the connected phone receives this single-use number, inside DTLS.
+// Only the connected phone receives this single-use number over the encrypted channel.
 // The other half of the check must arrive through the local menu's pipe.
 // A new scan always needs this check. A rotating resume key is granted only
 // after both approval and the menu's separate "visible" acknowledgement.
@@ -295,7 +297,17 @@ func verifyPhone(ctx context.Context, send func(string) error, approvals <-chan 
 	return pairingFailed
 }
 
-func sendPicture(dc *webrtc.DataChannel, id int, b []byte) error {
+// The private WebSocket and legacy WebRTC paths use the same input filter,
+// camera decoder, frame pacing and microphone safety checks.
+type pocketOutput struct {
+	text     func(string) error
+	picture  func([]byte) error
+	buffered func() uint64
+	private  bool
+	camera   bool
+}
+
+func sendPicture(send func([]byte) error, id int, b []byte) error {
 	if len(b) == 0 || len(b) > 2*1024*1024 {
 		return errors.New("display unavailable")
 	}
@@ -307,7 +319,7 @@ func sendPicture(dc *webrtc.DataChannel, id int, b []byte) error {
 			packet[1] = 1
 		}
 		copy(packet[2:], b[:n])
-		if err := dc.Send(packet); err != nil {
+		if err := send(packet); err != nil {
 			return err
 		}
 		b = b[n:]
@@ -315,14 +327,25 @@ func sendPicture(dc *webrtc.DataChannel, id int, b []byte) error {
 	return nil
 }
 
-func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, dc, images *webrtc.DataChannel, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume string, voice *pocketVoice, confirmed func()) error {
+func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly bool, ids []uint32, out pocketOutput, packets <-chan webrtc.DataChannelMessage, photos <-chan []byte, resume string, voice *pocketVoice, confirmed func()) error {
 	send := func(s string) {
-		if dc.SendText(s) != nil {
+		if out.text(s) != nil {
 			cancel()
 		}
 	}
+	disabled := voice.disabled
+	select {
+	case <-disabled:
+		viewOnly = true
+		disabled = nil
+	default:
+	}
 	driver := !viewOnly && (demo || cableAvailable())
-	info, _ := json.Marshal(map[string]any{"type": "welcome", "count": len(ids), "voice": driver, "micMeter": driver, "resume": resume, "rejoin": true, "sync": driver && voice.enabled})
+	welcome := map[string]any{"type": "welcome", "count": len(ids), "camera": !out.private || out.camera, "voice": driver, "micMeter": driver, "rejoin": true, "sync": driver && voice.enabled}
+	if !out.private {
+		welcome["resume"] = resume
+	}
+	info, _ := json.Marshal(welcome)
 	send(string(info))
 	// Limit capture to one outstanding frame. A slow phone cannot grow a queue.
 	requests := make(chan int, 1)
@@ -351,7 +374,7 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 					send("screen-error")
 					continue
 				}
-				if images.BufferedAmount() > 3*1024*1024 || sendPicture(images, index, frame) != nil {
+				if ctx.Err() != nil || out.buffered() > 3*1024*1024 || sendPicture(out.picture, index, frame) != nil {
 					cancel()
 					return
 				}
@@ -359,7 +382,7 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 		}
 	}()
 	var speaking, usedMic bool
-	var turn micTurn
+	turn := micTurn{explicit: out.private}
 	var pending string
 	var lastStop time.Time
 	mute := func() {
@@ -392,12 +415,21 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 				send("muted")
 			}
 			count = 0
+		case <-disabled:
+			disabled = nil
+			driver = false
+			mute()
+			pending = ""
+			send("voice-disabled")
 		case update := <-voice.updates:
 			if reply := listeningReply(update, pending, speaking); reply != "" {
 				send(reply)
 				pending = ""
 			}
 		case data := <-photos:
+			if out.private && !out.camera {
+				return pairingFailed
+			}
 			if len(data) == 2 && data[0] == 2 && data[1] == 0 {
 				photo = nil
 				emit("photo", "-")
@@ -420,6 +452,20 @@ func servePocket(ctx context.Context, cancel context.CancelFunc, demo, viewOnly 
 			}
 			photo = nil
 		case m := <-packets:
+			if ctx.Err() != nil {
+				return transportLost
+			}
+			// Discard late microphone packets after a local revocation. In-flight
+			// audio must neither reach the device nor end a view-only session.
+			if voice.disabled != nil {
+				select {
+				case <-voice.disabled:
+					if !m.IsString || strings.HasPrefix(string(m.Data), "mic ") || strings.HasPrefix(string(m.Data), "stop-listening ") {
+						continue
+					}
+				default:
+				}
+			}
 			if confirmed != nil {
 				confirmed()
 				confirmed = nil

@@ -18,6 +18,18 @@ cp Info.plist "$c/"
 pkgutil --expand "$driver" "$tmp/vendor"
 cp "$tmp/vendor/Resources/LICENSE" "$c/Resources/MicrophoneLicense.txt"
 cp ../Web/public/sky.webp "$c/Resources/"
+# Build the phone viewer from this checkout. Only these local resources are
+# signed into the app. Never bundle the desktop website or Vercel API.
+(cd ../Web && npm ci --ignore-scripts --no-audit --no-fund && npm run build:private)
+phone="$c/Resources/Phone"
+mkdir -p "$phone/assets"
+cp ../Web/dist-private/{index.html,mark.svg,voice-worklet.js,sky.webp,license.txt,third-party.txt} "$phone/"
+cp ../Web/dist-private/assets/*.{js,css,woff2} "$phone/assets/"
+grep -q 'Pocketdive on Tailscale' "$phone/index.html"
+if grep -Eq 'pocketdive[.]ai|/api/pair|RTCPeerConnection|stun:|turns?:turn[.]' "$phone"/assets/*.js; then
+  echo "Unexpected public service in the private viewer." >&2
+  exit 1
+fi
 cp ../ThirdParty.txt "$c/Resources/"
 cp ../LICENSE "$c/Resources/PocketdiveLicense.txt"
 cp Icon.swift.txt "$tmp/icon.swift"
@@ -42,6 +54,7 @@ restored="$tmp/check/Pocketdive.app"
 codesign --verify --deep --strict "$restored"
 [[ -z "$(find "$restored" -name '*.pkg' -print -quit)" ]]
 cmp ../LICENSE "$restored/Contents/Resources/PocketdiveLicense.txt"
+diff -qr "$phone" "$restored/Contents/Resources/Phone"
 cmp ../ThirdParty.txt "$restored/Contents/Resources/ThirdParty.txt"
 cmp "$tmp/vendor/Resources/LICENSE" "$restored/Contents/Resources/MicrophoneLicense.txt"
 echo "Verified the Pocketdive app archive and microphone terms without redistributing the installer"

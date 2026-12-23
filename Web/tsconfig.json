@@ -12,5 +12,5 @@
     "types": ["vite/client", "node"],
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "api", "vite.config.ts"]
+  "include": ["src", "api", "vite.config.ts", "vite.private.ts"]
 }

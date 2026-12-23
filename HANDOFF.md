@@ -1,3 +1,5 @@
+> **Upstream reference for Pocketdive 0.5.3.** The Mac menu in this fork uses a separate Tailscale-only phone client. See [setup and controls](README.md) and [private pairing, permissions and testing](TAILSCALE.md) for this build. Public hosting, TURN and native menu instructions below apply to the upstream version.
+
 # Pocketdive 0.5.3 · Developer handoff
 
 Start with the [Mac menu](README.md). The phone browser handles viewing, the camera and the microphone on iPhone. The menu app owns the WebRTC session, display list, floating camera and voice routing. The native iPhone viewer is optional. [Connection paths](ARCHITECTURE.md) explains the differences.

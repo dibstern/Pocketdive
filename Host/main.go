@@ -112,7 +112,38 @@ func main() {
 	pocket := flag.Bool("pocket", false, "One-time menu bar QR for Safari")
 	local := flag.Bool("local-pair", false, "Use the localhost signaling endpoint in demo mode only")
 	displays := flag.String("displays", "0", "Approved display IDs from the Mac menu")
+	tail := flag.Bool("tailscale", false, "One approved phone over private Tailscale Serve")
+	configure := flag.String("configure-phone", "", "Select a phone by Tailscale DNS name or IP")
+	allowVoice := flag.Bool("allow-voice", false, "Allow phone microphone in this Tailscale session")
+	allowCamera := flag.Bool("allow-camera", false, "Allow phone camera in this Tailscale session")
 	flag.Parse()
+	if *configure != "" {
+		if panel || *tail || *demo {
+			log.Fatal("Run phone setup separately")
+		}
+		check(configurePhone(*configure))
+		return
+	}
+	if *tail {
+		if !panel || *pocket || *webVoice || *demo || *local || *viewOnly || *address != "" || *pair || *reset {
+			emit("error", "tailscale")
+			return
+		}
+		if err := runTail(*displays, *allowVoice, *allowCamera, *syncVoice); err != nil {
+			if errors.Is(err, pairingFailed) {
+				emit("error", "pair")
+			} else {
+				emit("error", "tailscale")
+			}
+		}
+		return
+	}
+	// Old menu arguments must never start a hosted or LAN session.
+	// Retain the synthetic test paths and standalone native CLI.
+	if panel && !*demo {
+		emit("error", "tailscale")
+		return
+	}
 	if *pocket {
 		if runPocket(*demo, *local, *displays, *viewOnly, *syncVoice) != nil {
 			emit("error", "pair")

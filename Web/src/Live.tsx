@@ -23,7 +23,8 @@ import {
   Laptop,
   LockKeyhole,
 } from "lucide-react"
-import { Brand, type LiveProps } from "./App"
+import type { LiveProps } from "./App"
+import { Brand } from "./Brand"
 import type { Screen } from "./session"
 
 function Stream({ track, fit = false }: { track: MediaStreamTrack; fit?: boolean }) {
@@ -44,7 +45,14 @@ function Stream({ track, fit = false }: { track: MediaStreamTrack; fit?: boolean
   }, [track])
   return <video ref={ref} className={fit ? "cover" : ""} muted autoPlay playsInline />
 }
-function Warning({ link, s }: LiveProps) {
+type PhoneProps = Omit<LiveProps, "link"> & {
+  link: Pick<
+    LiveProps["link"],
+    "pocket" | "warn" | "toggle" | "stopListening" | "display" | "selectDisplay" | "end"
+  >
+  permissions?: { voice: boolean; camera: boolean }
+}
+function Warning({ link, s }: PhoneProps) {
   return s.alert ? (
     <div className="warning" role="alert">
       <AlertCircle size={19} />
@@ -270,7 +278,7 @@ export function Mac(props: LiveProps) {
     </main>
   )
 }
-function View({ item, link }: { item: Screen; link: LiveProps["link"] }) {
+function View({ item, link }: { item: Screen; link: PhoneProps["link"] }) {
   const photo = useRef<HTMLImageElement>(null)
   useEffect(() => {
     if (!link.pocket) return
@@ -389,20 +397,21 @@ function View({ item, link }: { item: Screen; link: LiveProps["link"] }) {
     </div>
   )
 }
-export function Phone(props: LiveProps) {
-  const { s, link, show } = props
+export function Phone(props: PhoneProps) {
+  const { s, link, show, permissions } = props
+  const { voice, camera } = permissions ?? { voice: true, camera: true }
   const [selected, select] = useState(link.display)
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.altKey && e.code === "Space" && !e.repeat) {
+      if (voice && e.ctrlKey && e.altKey && e.code === "Space" && !e.repeat) {
         e.preventDefault()
         void link.toggle("microphone")
       }
     }
     window.addEventListener("keydown", key)
     return () => window.removeEventListener("keydown", key)
-  }, [link])
+  }, [link, voice])
   const canStop = s.listening !== "off" && s.listening !== "idle"
   const stopping = s.listening === "stopping"
   const status =
@@ -427,11 +436,11 @@ export function Phone(props: LiveProps) {
                   : "Set up voice on Mac"
   const item = s.screen.find((s) => s.label === selected) || s.screen[0]
   return (
-    <main className="phone">
+    <main className="phone" data-private={permissions ? "" : undefined}>
       <header>
         <div className="phoneBrand">
           <Laptop size={22} />
-          Connected to Mac <i className="dot" />
+          {permissions ? "Tailscale" : "Connected to Mac"} <i className="dot" />
         </div>
         <nav>
           <button className="icon" aria-label="Help" onClick={() => show("guide")}>
@@ -488,52 +497,60 @@ export function Phone(props: LiveProps) {
           </div>
         )}
       </div>
-      <section className="console">
-        <button className="voiceStatus" onClick={() => show("audio")}>
-          {!s.route ? (
-            <CircleHelp size={16} />
-          ) : canStop && !s.microphone ? (
-            <MicOff size={16} />
-          ) : (
-            <Mic size={16} />
-          )}
-          <span role="status">{status}</span>
-          {s.microphone && <Meter track={s.microphone} read={link.pocket?.meter} />}
-        </button>
-        <div className={"toolbar" + (canStop ? " withStop" : "")}>
-          <button
-            className={"talk" + (s.microphone ? " active" : "")}
-            aria-label={s.microphone ? "Mute" : "Unmute"}
-            aria-pressed={!!s.microphone}
-            disabled={stopping || (!!s.busy && !(canStop && s.microphone))}
-            onClick={() => link.toggle("microphone")}
-          >
-            {s.microphone ? <Mic /> : <MicOff />}
-            {s.microphone ? "Mute" : "Unmute"}
-          </button>
-          {canStop && (
-            <button
-              className="stopListening"
-              aria-label="Stop listening"
-              title="Stop listening"
-              disabled={stopping || s.busy === "microphone"}
-              onClick={link.stopListening}
-            >
-              <CircleStop />
-              {stopping ? "Stopping…" : "Stop listening"}
+      {(voice || camera) && (
+        <section className="console">
+          {voice && (
+            <button className="voiceStatus" onClick={() => show("audio")}>
+              {!s.route ? (
+                <CircleHelp size={16} />
+              ) : canStop && !s.microphone ? (
+                <MicOff size={16} />
+              ) : (
+                <Mic size={16} />
+              )}
+              <span role="status">{status}</span>
+              {s.microphone && <Meter track={s.microphone} read={link.pocket?.meter} />}
             </button>
           )}
-          <button
-            className={s.camera ? "active" : ""}
-            aria-label="Camera"
-            aria-pressed={!!s.camera}
-            disabled={!!s.busy}
-            onClick={() => link.toggle("camera")}
-          >
-            {s.camera ? <Camera /> : <CameraOff />}Camera
-          </button>
-        </div>
-      </section>
+          <div className={"toolbar" + (canStop ? " withStop" : "")}>
+            {voice && (
+              <button
+                className={"talk" + (s.microphone ? " active" : "")}
+                aria-label={s.microphone ? "Mute" : "Unmute"}
+                aria-pressed={!!s.microphone}
+                disabled={stopping || (!!s.busy && !((canStop || permissions) && s.microphone))}
+                onClick={() => link.toggle("microphone")}
+              >
+                {s.microphone ? <Mic /> : <MicOff />}
+                {s.microphone ? "Mute" : "Unmute"}
+              </button>
+            )}
+            {canStop && (
+              <button
+                className="stopListening"
+                aria-label="Stop listening"
+                title="Stop listening"
+                disabled={stopping || s.busy === "microphone"}
+                onClick={link.stopListening}
+              >
+                <CircleStop />
+                {stopping ? "Stopping…" : "Stop listening"}
+              </button>
+            )}
+            {camera && (
+              <button
+                className={s.camera ? "active" : ""}
+                aria-label="Camera"
+                aria-pressed={!!s.camera}
+                disabled={!!s.busy}
+                onClick={() => link.toggle("camera")}
+              >
+                {s.camera ? <Camera /> : <CameraOff />}Camera
+              </button>
+            )}
+          </div>
+        </section>
+      )}
     </main>
   )
 }

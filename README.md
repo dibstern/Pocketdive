@@ -1,73 +1,53 @@
-# Pocketdive
+# Pocketdive for Tailscale
 
-**Skydive in your pocket.** Scan the Mac menu’s QR code, enter the six digits from your phone on your Mac and see your displays in your phone browser. Talk to Skydive or show it what your phone camera sees. Touch gestures stay on your phone.
+Use your phone to view one Mac display and talk to Skydive. The Mac serves the phone app, handles pairing and carries the display, microphone and optional camera over a private Tailscale connection. You don’t need a web deployment, router forwarding or a TURN account.
 
-Pocketdive is free and open source under [GPL-3.0-only](LICENSE). The [GitHub repository](https://github.com/Samraaj/Pocketdive) and [source ZIP](https://pocketdive.ai/source/Pocketdive-source.zip) include the Mac menu app, phone website, pairing service, Go host and optional native iPhone viewer. [Verify the ZIP](HANDOFF.md#1-get-a-working-tree).
-
-![Pocketdive sky and parachute](Web/public/sky.webp)
-
-[Contribute](CONTRIBUTING.md) · [Privacy and permissions](PRIVACY.md) · [Security](SECURITY.md) · [License](LICENSE)
+The Mac menu in this fork uses **Tailscale Serve only**. Build from this checkout. The upstream download and public website use a different connection model. The original standalone clients in the source tree are separate from the menu.
 
 ## Set up once
 
-For screen sharing and camera only, open [pocketdive.ai](https://pocketdive.ai/) in Chrome on your Mac. Scan the QR code with your phone and confirm the digits on the Mac. [How to use the browser alone](Web/README.md#optional-desktop-website).
-
-For voice and automatic sharing of every display, build the Mac menu app. You need an Apple silicon Mac with macOS 14 or later, Apple’s Command Line Tools and Go 1.26.12 or newer. From Terminal, clone the project and build it. If you already extracted the source ZIP, open its folder and run just the last command.
+1. Use an Apple silicon Mac with macOS 14 or later, Apple’s Command Line Tools, Go 1.26.12 or newer and Node.js 24 with npm. Install [Tailscale](https://tailscale.com/download) on your Mac and phone. Sign both in with the same user account. Keep both devices untagged.
+2. Enable [MagicDNS](https://tailscale.com/docs/features/magicdns) and [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) in the tailnet. Certificate transparency logs disclose the Mac’s DNS name. Choose a neutral device name before enabling HTTPS if this matters to you.
+3. Check the phone can reach the Mac on **TCP 9443** in your tailnet policy. Restrict that port to your phone where possible. Tailscale grants are additive, so review broad existing grants too. Leave port 9443 free on this Mac. Pocketdive manages a [foreground Serve proxy](https://tailscale.com/docs/features/tailscale-serve) during pairing and sharing. Never enable Funnel or expose a local helper port.
+4. Find your phone’s Tailscale IPv4 address or MagicDNS name in the Tailscale app. Replace `YOUR_PHONE_NAME` below. The setup command records your choice locally. No Tailscale auth key is needed.
 
 ```sh
-git clone https://github.com/Samraaj/Pocketdive.git
+git clone --branch tailscale-private --single-branch https://github.com/dibstern/Pocketdive.git
 cd Pocketdive
+(cd Host && go run . -configure-phone YOUR_PHONE_NAME)
 bash setup-mac.sh
 ```
 
-After the self-test passes, move **Pocketdive.app** from the printed output folder to Applications and open it. A local development build is ad hoc signed. Use your own build or a verified, notarized release. Never disable Gatekeeper to run someone else’s copy.
+Alternatively, run `bash Start-Mac.command` from the checkout to enter the phone name interactively and build in one step.
 
-- Open [Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) in ChatGPT if prompted. Allow **Screen Recording** to see your displays.
-- For voice, choose **Agree & Install** only if prompted. Pocketdive downloads the pinned BlackHole 2ch driver from its publisher. First install needs administrator approval and a restart. **View license** shows the full terms.
-- Allow **Accessibility** so Pocketdive can control Skydive’s mic. You can also **Continue without voice** to use just your screens and camera.
+The build runs host tests and verifies dependencies. It builds the phone client from the npm lockfile and signs the local files into the app. It downloads the pinned BlackHole installer for license and signature checks. Installing it requires a separate decision in the app. The build never starts a real session or changes permissions.
 
-## Connect
+After the self-test passes, move **Pocketdive.app** from the printed release folder to Applications. Quit any older version first. Keep Gatekeeper enabled. Local builds are ad hoc signed by default, so macOS may require fresh permission after a rebuild.
 
-Click the parachute in the Mac menu bar. Scan the QR with your iPhone camera. In Mac 0.5.1 and later the link opens [pocketdive.ai](https://pocketdive.ai/). Check the address before connecting. **Enter the six digits shown on your own phone into the menu**, then click **Connect my phone**. Never use digits someone sent you. A wrong answer, dismissing the menu or waiting a minute cancels the attempt. Older Mac builds through 0.4.4 lack this check. Update before sharing.
+## Connect and disconnect
 
-Approving gives that phone access to every connected display and, when enabled, voice commands to Skydive. Pair in private. If an unexpected prompt appears, decline it. [See how pairing and recovery work](PRIVACY.md).
+1. Click the parachute in the Mac menu bar. Grant **Screen Recording**. Select the single display you want the phone to see. Keep passwords, notifications and confidential windows off that display.
+2. **Allow phone microphone** and **Sync Skydive’s mic** start on. Voice uses BlackHole 2ch. If prompted, review the terms, install the driver and restart. Sync also requires Skydive and Accessibility. To skip voice setup, switch off **Allow phone microphone**. The camera starts blocked unless you enable **Allow phone camera**.
+3. Select **Show pairing code** and scan it in person. Check the phone is opening your Mac’s HTTPS name ending in `.ts.net:9443`. The invitation expires within two minutes. Type the six digits from your phone into the Mac menu and click **Connect my phone**. You have one attempt and up to one minute within that window. Dismissing the menu cancels an unfinished pairing.
+4. Tap **Connect with mic on** and allow microphone access, or **Stay muted**. The phone must explicitly start capture. With sync enabled, wait for Skydive to indicate it is listening. A spoken instruction can act through your signed-in accounts. Other Mac apps using the same input may hear the phone.
 
-The main display opens automatically. Tap a screen to switch displays. Turn your phone sideways for a wider view with controls on the right. Pinch to zoom, drag to pan or double-tap to fill. For a newly attached display, reconnect. Keep your Mac awake and unlocked.
+| What you want | Control |
+| --- | --- |
+| Temporarily mute or resume | Tap **Mute** or **Unmute** on your phone. **Stop listening** can retry the Skydive mute check. |
+| Block phone audio for the rest of this pairing | Choose **Turn off voice for this session** on the Mac. Viewing continues. Only a new pairing can grant voice again. |
+| Show the phone camera | Allow it on the Mac before pairing, then tap **Camera** on the phone. Tap again to stop. |
+| End access | Choose **End session** on the Mac or **Close** on the connected phone. If the phone is offline, end it on the Mac. |
+| Start fresh | Click **Review access** or reopen the menu, check the display and permissions, then select **Show pairing code**. Each new pairing defaults to voice enabled and camera blocked. |
 
-- **Unmute** lets you talk. Allow the phone microphone and wait for Skydive to say Listening. Other Mac apps using the default microphone may hear your voice too.
-- **Mute** immediately cuts phone audio. With mic sync on, Pocketdive also asks Skydive to mute. **Stop listening** lets you stop both or retry while the phone is muted. Look for **Skydive mic off**. Your screens and camera stay connected.
-- If the phone says **Check Skydive**, retry **Stop listening**. If it still cannot confirm, check Skydive’s mic on your Mac. Pocketdive waits for confirmation before restoring the previous Mac input.
-- **Camera** opens a floating preview on the Mac. Keep it visible to Skydive. Tap again to hide it.
-- **Close** on the phone or **End session** on the Mac stops sharing. Check that Skydive is muted and your original Mac microphone is restored.
+**An approved pairing has no time limit.** Keep the same phone tab open. If the connection drops, capture pauses and the tab can reconnect. Microphone and camera stay off after interruption. A reload, closed tab or discarded browser page loses the in-memory key. End any waiting session on the Mac and scan again. Locking the Mac, switching Mac users, sleep, quitting or losing the selected display revokes the session.
 
-The phone never sends clicks or keystrokes. There is no Mac audio return. If a direct connection fails, [enrolled beta Macs](Web/README.md#cloudflare-turn) can use Cloudflare TURN.
+Mute stops the phone audio path. It cannot undo an action already taken by Skydive. Check the Mac’s input and Skydive’s microphone after stopping, especially if the phone reports an uncertain mute.
 
-## Settings
+## Troubleshooting
 
-**Open at login** starts the Mac menu app when you sign in. In **Advanced**, leave both voice switches on for hands-free setup. **Use iPhone as Mac mic** switches the Mac’s input while you talk and switches it back after mute is confirmed. **Sync Skydive’s mic** starts and stops listening in Skydive when you unmute and mute on your phone.
+- If the QR never appears, check that both devices are visible in Tailscale and that HTTPS is enabled. The helper looks for the standard Mac app in Applications or the CLI in the usual Homebrew locations. Check `tailscale serve status --json` for a conflicting route on 9443. Pocketdive leaves existing routes alone.
+- If the first HTTPS connection takes too long while Tailscale obtains a certificate, request a new code. If you replaced or re-enrolled the phone, renamed the Mac or changed accounts, end the old session and repeat the phone selection command.
+- To forget the selection, quit the app and remove `~/Library/Application Support/Pocketdive/tailscale.json`. It stores the Mac’s DNS name, the login, and the phone’s stable device ID and Tailscale addresses. It contains no pairing secret.
+- After a forced helper crash, check for a leftover foreground `tailscale serve --https=9443` process. Stop only the matching Pocketdive proxy before pairing again. Avoid resetting unrelated Serve services.
 
-## Leave home with an active session
-
-Pair before leaving. With Mac 0.5, an approved session has no fixed time limit. Leave the Mac awake, unlocked and physically secure. Keep the same phone tab. If you switch apps, lock your phone or lose service, return to that tab. Pocketdive reconnects automatically and returns to the selected display when available. You can refresh the phone page if your browser allows tab storage. Turn the mic or camera back on when you’re ready.
-
-Use **Close** on the phone or **End session** on the Mac when finished. The phone encrypts its rotating reconnect key in tab storage using a key held by the browser profile. If storage is unavailable, keep the tab open without refreshing. If you lose the tab or clear its data, end the session on your Mac and scan again. Locking the Mac, sleeping it or quitting Pocketdive ends the menu session. For a connection started from the desktop website, keep the original Mac tab open without refreshing it.
-
-[Connection paths and limits](ARCHITECTURE.md) · [Developer handoff](HANDOFF.md) · [Web development and deployment](Web/README.md)
-
-## License
-
-Pocketdive is free software under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). It comes without warranty. If you distribute a build, include the license, retain notices and provide the corresponding source under the GPL.
-
-The [host notices](ThirdParty.txt) and [web notices](Web/public/third-party.txt) cover third-party dependencies under their respective licenses. The optional [BlackHole driver](https://github.com/ExistentialAudio/BlackHole#license) is a separate download from its publisher. The app asks before installing it.
-
-## Contributors
-
-Built by [@akhchandan](https://github.com/akhchandan) and [@Samraaj](https://github.com/Samraaj).
-
-## Contribute
-
-See [open issues](https://github.com/Samraaj/Pocketdive/issues) or start with the [local browser setup](CONTRIBUTING.md#try-the-browser-on-its-own). You can test the browser and synthetic Mac helper without sharing a real screen or enrolling a Mac in Cloudflare TURN. See the [release checklist](RELEASING.md) for distribution steps.
-
-Please [report security issues privately](SECURITY.md). Never put a pairing link, QR code, verification digits or live screen capture in an issue.
-
-Pocketdive is an independent beta. Skydive requires a supported Mac and ChatGPT account. No affiliation with OpenAI.
+Read [how private pairing works and how to verify it](TAILSCALE.md). This fork has no independent security audit. The original Pocketdive project is available [upstream](https://github.com/Samraaj/Pocketdive). [GPL-3.0-only](LICENSE).

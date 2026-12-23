@@ -13,6 +13,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:private": "tsc --noEmit && vite build --config vite.private.ts",
+    "test:private": "node tests/private.mjs",
     "test": "node tests/browser.mjs",
     "test:voice": "node tests/voice.mjs",
     "test:download": "node tests/download.mjs",

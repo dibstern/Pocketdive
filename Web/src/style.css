@@ -1049,6 +1049,21 @@ h3 svg {
 .phone:has(.full) :is(header, .tabs, .voiceStatus) {
   display: none;
 }
+/* Keep the private session's Close action available even in full screen. */
+.phone[data-private]:has(.full) header {
+  display: flex;
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  z-index: 14;
+  padding: 0;
+}
+.phone[data-private]:has(.full) header :is(.phoneBrand, .icon) {
+  display: none;
+}
+.phone[data-private]:has(.full) header .danger {
+  background: #61272d;
+}
 .phone:has(.full) .warning {
   position: fixed;
   z-index: 16;

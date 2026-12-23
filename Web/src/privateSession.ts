@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import { enroll, resume, revoke } from "./challenge"
+import { init, MediaSession, stopped } from "./media"
+import { Pocket, type PocketChannel } from "./pocket"
+
+// The Mac sends only text and display chunks. In the other direction distinguish
+// microphone PCM (0) from camera chunks (1), including the camera stop packet.
+function stream(socket: WebSocket, tag: 0 | 1): PocketChannel {
+  return {
+    label: tag ? "pictures" : "pocketdive",
+    binaryType: "arraybuffer",
+    get readyState() {
+      return socket.readyState === WebSocket.OPEN ? "open" : "closed"
+    },
+    get bufferedAmount() {
+      return socket.bufferedAmount
+    },
+    onopen: null,
+    onclose: null,
+    onerror: null,
+    onmessage: null,
+    send(data: string | ArrayBuffer | Uint8Array) {
+      if (typeof data === "string") return socket.send(data)
+      const packet = new Uint8Array(data.byteLength + 1)
+      packet[0] = tag
+      packet.set(data instanceof ArrayBuffer ? new Uint8Array(data) : data, 1)
+      socket.send(packet)
+    },
+    close: () => socket.close(),
+  }
+}
+
+export class PrivateSession extends MediaSession {
+  private socket?: WebSocket
+  private timer?: number
+  private failures = 0
+  private key?: CryptoKey
+  private approved = false
+  private attempt?: AbortController
+  offerMic = false
+
+  constructor() {
+    super(true)
+    this.cameraAllowed = false
+  }
+  get permissions() {
+    return { voice: !!this.state.route, camera: this.cameraAllowed }
+  }
+  selectDisplay(label: string) {
+    this.display = label
+  }
+  chooseMic(enabled: boolean) {
+    this.offerMic = false
+    this.patch({})
+    // AudioContext and iOS microphone permission need a user gesture.
+    if (enabled && this.state.route) void this.toggle("microphone")
+  }
+  private disableVoice() {
+    this.offerMic = false
+    if (this.state.busy === "microphone") ++this.mediaVersion
+    stopped(this.state.microphone)
+    this.pocket?.disableVoice()
+    this.patch({
+      route: "",
+      microphone: undefined,
+      listening: "off",
+      busy: this.state.busy === "microphone" ? "" : this.state.busy,
+      alert: "Voice was turned off on your Mac.",
+    })
+  }
+  private receiver() {
+    return new Pocket(
+      (code) => {
+        if (this.state.phase !== "connecting") return this.end("Unexpected pairing request.")
+        this.patch({ phase: "check", code })
+        clearTimeout(this.timer)
+        this.timer = window.setTimeout(() => this.end("Pairing expired."), 61000)
+      },
+      ({ count, voice, camera, rejoin }) => {
+        const initial = this.state.phase === "check"
+        if ((!initial && this.state.phase !== "reconnecting") || !rejoin || !this.key)
+          return this.end("Invalid session approval.")
+        clearTimeout(this.timer)
+        this.failures = 0
+        this.approved = true
+        this.offerMic = initial && voice
+        this.cameraAllowed = camera === true
+        this.patch({
+          phase: "live",
+          code: "",
+          route: voice ? "Voice ready" : "",
+          screen: Array.from({ length: count }, (_, i) => ({ mid: String(i), label: "Screen " + (i + 1) })),
+        })
+        void this.keepAwake()
+      },
+      this.warn,
+      this.remoteEnd,
+      this.interrupted,
+      (reason) => {
+        this.pocket?.stopMic(true)
+        stopped(this.state.microphone)
+        this.patch({
+          microphone: undefined,
+          alert: reason || "Your microphone paused. Tap Unmute to resume.",
+        })
+      },
+      (listening) => this.patch({ listening }),
+    )
+  }
+
+  start() {
+    const key = /^#tail=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1]
+    history.replaceState(null, "", location.pathname)
+    if (
+      !key ||
+      location.protocol !== "https:" ||
+      !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(location.hostname) ||
+      location.port !== "9443"
+    )
+      return this.end("Open the private link from your Mac.")
+    this.patch({ phase: "connecting" })
+    window.addEventListener("online", this.visible)
+    window.addEventListener("offline", this.interrupted)
+    window.addEventListener("pagehide", this.exit)
+    document.addEventListener("visibilitychange", this.visible)
+    void this.connect(key)
+  }
+  private async connect(invitation?: string) {
+    const { signal } = (this.attempt = new AbortController())
+    clearTimeout(this.timer)
+    this.timer = window.setTimeout(this.interrupted, 15000)
+    try {
+      let auth: string | null
+      if (invitation) {
+        const enrollment = await enroll(invitation)
+        if (signal.aborted) return
+        this.key = enrollment.key
+        auth = enrollment.auth
+      } else {
+        auth = await resume(this.key!, signal)
+        if (signal.aborted) return
+        if (!auth) return this.remoteEnd()
+      }
+      const socket = (this.socket = new WebSocket("wss://" + location.host + "/session"))
+      socket.binaryType = "arraybuffer"
+      const control = stream(socket, 0)
+      const pictures = stream(socket, 1)
+      this.pocket = this.receiver()
+      this.pocket.bind(control)
+      this.pocket.bind(pictures)
+      socket.onopen = () => {
+        socket.onopen = null
+        socket.send(auth!)
+        auth = ""
+      }
+      socket.onmessage = (event) => {
+        if (event.data === "voice-disabled") return this.disableVoice()
+        if (typeof event.data === "string") control.onmessage?.(event)
+        else if (this.state.phase === "live") pictures.onmessage?.(event)
+        else this.end("Unexpected screen data.")
+      }
+      socket.onerror = socket.onclose = this.interrupted
+    } catch {
+      if (!signal.aborted) this.interrupted()
+    }
+  }
+  private visible = () => {
+    if (!document.hidden) {
+      this.retry()
+      this.pocket?.foreground()
+    }
+    void this.keepAwake()
+  }
+  private retry = () => {
+    if (this.approved && !this.attempt && !document.hidden && navigator.onLine) void this.connect()
+  }
+  private detach(notify: boolean) {
+    this.attempt?.abort()
+    this.attempt = undefined
+    ++this.mediaVersion
+    clearTimeout(this.timer)
+    stopped(this.state.microphone)
+    stopped(this.state.camera)
+    if (this.socket) {
+      this.socket.onopen = this.socket.onmessage = this.socket.onerror = this.socket.onclose = null
+      this.pocket?.close(notify)
+      this.socket.close()
+    }
+    this.socket = this.pocket = undefined
+  }
+  private interrupted = () => {
+    if (this.closed) return
+    if (!this.approved) return this.end("Couldn’t connect. Check Tailscale on both devices.")
+    this.detach(false)
+    this.patch({ ...init(true), phase: "reconnecting", microphone: undefined, camera: undefined })
+    this.timer = window.setTimeout(this.retry, 500 * 2 ** Math.min(this.failures++, 5))
+  }
+  private exit = () => this.end()
+  private remoteEnd = () => this.finish("Your Mac ended the session.", false)
+  end = (message = "Sharing stopped.") => this.finish(message, true)
+  private finish(message: string, notify: boolean) {
+    if (this.closed) return
+    const revokeKey = notify && this.approved && this.key
+    this.key = undefined
+    this.approved = false
+    window.removeEventListener("pagehide", this.exit)
+    window.removeEventListener("online", this.visible)
+    window.removeEventListener("offline", this.interrupted)
+    document.removeEventListener("visibilitychange", this.visible)
+    this.detach(notify)
+    this.patch({ ...init(true), phase: "ended", message, microphone: undefined, camera: undefined })
+    this.closed = true
+    void this.activate?.release()
+    // HTTPS fallback covers a lost socket. An offline phone can only drop
+    // its own ability to reconnect. The Mac always controls local revocation.
+    if (revokeKey) void revoke(revokeKey).catch(() => {})
+  }
+}

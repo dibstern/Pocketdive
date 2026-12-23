@@ -11,8 +11,9 @@ import (
 // Only a voice-enabled menu session with local Skydive sync may request a
 // verified stop. No remote message is translated into a generic key or click.
 type pocketVoice struct {
-	enabled bool
-	updates chan string
+	enabled  bool
+	updates  chan string
+	disabled chan struct{}
 }
 
 func stopID(s string) bool {
@@ -22,6 +23,14 @@ func stopID(s string) bool {
 
 // Accept only the Mac app's fixed vocabulary over the private control pipe.
 func (v *pocketVoice) accept(line string) bool {
+	if line == "disable-voice" && v.disabled != nil {
+		select {
+		case <-v.disabled:
+		default:
+			close(v.disabled)
+		}
+		return true
+	}
 	if !v.enabled {
 		return false
 	}

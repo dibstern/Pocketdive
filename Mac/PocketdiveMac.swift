@@ -1,40 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AppKit
+import ApplicationServices
 import CoreImage
-import Darwin
-import ServiceManagement
 import SwiftUI
 
-let pocketdiveSite = URL(string: "https://pocketdive.ai")!
-
-func privateAddress() -> String? {
-  var first: UnsafeMutablePointer<ifaddrs>?
-  guard getifaddrs(&first) == 0, let head = first else { return nil }
-  defer { freeifaddrs(head) }
-  var candidates = [(String, String)]()
-  var cur = first
-  while let node = cur {
-    let item = node.pointee
-    cur = item.ifa_next
-    guard item.ifa_flags & UInt32(IFF_UP) != 0, let a = item.ifa_addr,
-      a.pointee.sa_family == AF_INET
-    else { continue }
-    var buffer = [CChar](repeating: 0, count: 64)
-    guard getnameinfo(a, socklen_t(a.pointee.sa_len), &buffer, 64, nil, 0, NI_NUMERICHOST) == 0
-    else { continue }
-    let ip = String(cString: buffer)
-    let octets = ip.split(separator: ".").compactMap { Int($0) }
-    guard octets.count == 4 else { continue }
-    if octets[0] == 10 || ip.hasPrefix("192.168.")
-      || (octets[0] == 172 && (16...31).contains(octets[1]))
-      || (octets[0] == 100 && (64...127).contains(octets[1]))
-    {
-      candidates.append((String(cString: item.ifa_name), ip))
-    }
-  }
-  return candidates.first { $0.0 == "en0" }?.1 ?? candidates.first { $0.0.hasPrefix("en") }?.1
-    ?? candidates.first?.1
-}
 func makeCode(_ invitation: String) -> NSImage? {
   guard let f = CIFilter(name: "CIQRCodeGenerator") else { return nil }
   f.setValue(Data(invitation.utf8), forKey: "inputMessage")
@@ -51,60 +20,89 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var verifyingPhone = false
   @Published var phoneDigits = ""
   private var submitted = false
+  private var awaitingDismissal = false
   @Published var recovering = false
   private var activeSession: NSObjectProtocol?
-  @Published var privateMode = false
   @Published var screenOK = false
   @Published var accessOK = false
   private var permissionWait: Task<Void, Never>?
   @Published var skydiveOK = false
   @Published var cameraOn = false
   @Published var ended = false
-  @Published var viewOnly = false
-  private var rotate: Task<Void, Never>?
+  // Only the selected display is ever passed to the helper. A voice grant
+  // permits the phone to unmute, but never starts capture by itself.
+  struct Display: Identifiable {
+    let id: CGDirectDisplayID
+    let name: String
+  }
+  @Published var displays: [Display] = []
+  @Published var selectedDisplay: CGDirectDisplayID = 0
+  @Published var allowCamera = false
+  @Published var allowVoice = true
+  @Published var autoListen = true
+  var config: TailscaleConfig?
+
+  var displayName: String {
+    displays.first(where: { $0.id == selectedDisplay })?.name ?? "Display unavailable"
+  }
+
+  func refreshDisplays() {
+    let primary = CGMainDisplayID()
+    displays = NSScreen.screens.enumerated().compactMap { index, screen in
+      guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
+        id != 0 else { return nil }
+      let label = "\(index + 1). \(screen.localizedName)" + (id == primary ? " (main)" : "")
+      return Display(id: id, name: label)
+    }
+    selectedDisplay = primary
+  }
+
+  private func resetAccess() {
+    allowVoice = true
+    autoListen = true
+    allowCamera = false
+    selectedDisplay = CGMainDisplayID()
+    config = nil
+  }
+
+  var sessionArguments: [String]? {
+    guard readyForQR, selectedDisplay != 0, displays.contains(where: { $0.id == selectedDisplay }) else {
+      return nil
+    }
+    var args = ["-panel", "-tailscale", "-displays", String(selectedDisplay)]
+    if allowCamera { args.append("-allow-camera") }
+    if allowVoice {
+      args.append("-allow-voice")
+      if autoListen { args.append("-sync-voice") }
+    }
+    return args
+  }
+
   let preview = PhoneCamera()
   var popoverOpen = false
   @Published var menuHeight: CGFloat = 650
   var closePopover: (() -> Void)?
-  var readyForQR: Bool { screenOK && (viewOnly || (skydiveOK && driver && (!autoListen || accessOK))) }
+  var readyForQR: Bool { screenOK && (!allowVoice || (driver && (!autoListen || (skydiveOK && accessOK)))) }
   var needsRestart: Bool { !driver && MicrophoneSetup.installed }
   @Published var installingMic = false
   @Published var installFailed = false
   var showSetup: (() -> Void)?
-  var offeredDisplays = 0
-
-  var prompt: NSAlert?
   @Published var running = false
   @Published var connected = false
   let listening = Listening()
   private var stopRequest: String?
-  @Published var autoListen = UserDefaults.standard.object(forKey: "autoListen") as? Bool ?? true {
-    didSet {
-      UserDefaults.standard.set(autoListen, forKey: "autoListen")
-      if !autoListen { finishListening() } else if voice { listening.start(remote: true) }
-    }
-  }
   @Published var voice = false
   @Published var level = 0
   @Published var delay = ""
-  @Published var address = privateAddress() ?? "No private network"
-  @Published var peer = Host.current().localizedName ?? "This Mac"
   @Published var notice = ""
   @Published var driver = Inputs.cable != nil
-  @Published var login = SMAppService.mainApp.status == .enabled
   @Published var qr: NSImage?
-  @Published var automatic = UserDefaults.standard.object(forKey: "automatic") as? Bool ?? true {
-    didSet {
-      UserDefaults.standard.set(automatic, forKey: "automatic")
-      route()
-    }
-  }
   var status: String {
-    if recovering { return "Waiting for iPhone" }
-    if pocket { return connected ? "iPhone connected" : "Pair iPhone" }
-    if browser { return connected ? "Browser connected" : "Connecting" }
-    return running ? (connected ? "Connected" : "Sharing") : "Off"
+    if recovering { return "Waiting for paired phone" }
+    if connected { return voice ? "Sharing display · microphone live" : "Sharing display" }
+    return pocket ? "Pairing over Tailscale" : "Off"
   }
+  @Published private(set) var stopping: Process?
   var child: Process?
   var input: Pipe?
   var updateIcon: (() -> Void)?
@@ -116,13 +114,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     skydiveOK = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty
 
     driver = Inputs.cable != nil
-    login = SMAppService.mainApp.status == .enabled
     if notice.hasPrefix("Allow Screen Recording")
       && CGPreflightScreenCaptureAccess()
     {
       notice = ""
     }
-    if !running && !browser { address = privateAddress() ?? "No private network" }
   }
   func openSkydiveSetup() {
     if let chat = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex")
@@ -136,10 +132,9 @@ func makeCode(_ invitation: String) -> NSImage? {
     popoverOpen = true
     cancelPermissionWait()
     refresh()
-    if skydiveOK && driver && (accessOK || !autoListen) { viewOnly = false }
     if child == nil {
       ended = false
-      startPocket()
+      refreshDisplays()
     }
   }
   var canApprove: Bool {
@@ -157,41 +152,38 @@ func makeCode(_ invitation: String) -> NSImage? {
   }
   func dismissed() {
     popoverOpen = false
-    if pocket && !connected { stop() }
-  }
-  func continueWithoutVoice() {
-    guard child == nil, !installingMic else { return }
-    viewOnly = true
-    if screenOK { startPocket() }
+    // Acknowledge actual menu closure, never just the passage of time.
+    // Later dismissals of the live controls cannot re-arm the helper.
+    if awaitingDismissal {
+      awaitingDismissal = false
+      guard pocket, connected, let input else { stop(); return }
+      do { try input.fileHandleForWriting.write(contentsOf: Data("visible\n".utf8)) }
+      catch { stop() }
+    } else if !connected {
+      if pocket { stop() } else { resetAccess() }
+    }
   }
   func startPocket() {
-    guard popoverOpen, !privateMode, !running, !browser, !connected, !installingMic else { return }
-    if pocket { stop() }
-    guard readyForQR, child == nil else { return }
+    guard !testMode, popoverOpen, !pocket, child == nil, stopping == nil, !connected, !installingMic else { return }
+    refresh()
+    guard let args = sessionArguments, CGDisplayIsActive(selectedDisplay) != 0 else {
+      notice = "Check your display and permissions, then try again."
+      return
+    }
+    guard let settings = TailscaleConfig.load() else {
+      notice = "From the Host folder, run go run . -configure-phone followed by your phone’s Tailscale name."
+      return
+    }
+    config = settings
     cancelPermissionWait()
     notice = ""
     ended = false
     pocket = true
-    // Enumerate all active displays, with the main display first. Never accept
-    // an arbitrary Core Graphics display ID from the network.
-    let first = CGMainDisplayID()
-    let ids = NSScreen.screens.compactMap {
-      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-    }
-    let all = [first] + ids.filter { $0 != first }
-    offeredDisplays = all.count
-    let flags = ["-panel", "-pocket", "-displays", all.map { String($0) }.joined(separator: ",")]
-    let sync = autoListen && !viewOnly ? ["-sync-voice"] : []
-    launch(flags + (testMode ? ["-demo"] : []) + (viewOnly ? ["-no-voice"] : []) + sync)
-  }
-  func privateSharing(_ active: Bool) {
-    if pocket && !connected { stop() }
-    privateMode = active
-    if !active { startPocket() }
+    launch(args)
   }
   func installDriver() {
     // Local consent only. No launch, web URL or remote message calls this action.
-    guard !testMode, popoverOpen, !installingMic, child == nil, !viewOnly else { return }
+    guard !testMode, popoverOpen, !installingMic, child == nil, allowVoice else { return }
     refresh()
     guard !driver, !needsRestart else { return }
     installingMic = true
@@ -204,73 +196,44 @@ func makeCode(_ invitation: String) -> NSImage? {
       if !popoverOpen && !driver && result != .cancelled { showSetup?() }
     }
   }
-  func openPocketdive() {
-    NSWorkspace.shared.open(pocketdiveSite)
-  }
-  func connectBrowser(_ url: URL) {
-    guard let u = URLComponents(url: url, resolvingAgainstBaseURL: false),
-      u.scheme == "pocketdive-voice", u.host == "connect", u.path == "/",
-      u.user == nil, u.password == nil, u.port == nil, u.query == nil,
-      let key = u.fragment, key.utf8.count == 64,
-      key.allSatisfy({ $0.isASCII && $0.isHexDigit })
-    else { return }
-    if pocket && !connected { stop() }
-    guard child == nil else {
-      showMessage("Pocketdive is busy", "End your current session or switch off private sharing before connecting Pocketdive.")
-      return
-    }
-    driver = Inputs.cable != nil
-    guard driver || testMode else {
-      showMessage("Finish voice setup", "Open Pocketdive in the menu bar and enable your phone microphone. You can still share your screens and phone camera.")
-      return
-    }
-    notice = ""
+  // Legacy listeners are only reachable from the synthetic build test.
+  func startVoiceTest(key: String) {
+    guard testMode, child == nil else { return }
     browser = true
-    launch(["-panel", "-web-voice"] + (testMode ? ["-demo"] : []), key: key)
+    launch(["-panel", "-web-voice", "-demo"], key: key)
   }
-  func showMessage(_ title: String, _ detail: String) {
-    guard !testMode else { return }
-    let a = NSAlert()
-    a.messageText = title
-    a.informativeText = detail
-    a.addButton(withTitle: "OK")
-    NSApp.activate(ignoringOtherApps: true)
-    a.runModal()
-  }
-  func confirmBrowser(_ code: String) {
-    guard browser, let p = child, code.count == 6,
-      code.allSatisfy({ $0.isNumber && $0.isASCII }) else { return }
-    if testMode {
-      guard p.arguments == ["-panel", "-web-voice", "-demo"] else { stop(); return }
-    } else {
-      let alert = NSAlert()
-      alert.messageText = "Connect phone voice to this Mac?"
-      alert.informativeText = "Check that Pocketdive shows " + code.prefix(3) + " " + code.suffix(3) +
-        ". When you unmute the phone, Pocketdive can use your phone as the Mac microphone and start Skydive. Other apps using that input may hear you. Mute to stop."
-      alert.addButton(withTitle: "Cancel")
-      alert.addButton(withTitle: "Allow this session")
-      prompt = alert
-      NSApp.activate(ignoringOtherApps: true)
-      let allowed = alert.runModal() == .alertSecondButtonReturn
-      prompt = nil
-      guard child === p else { return }
-      guard allowed else { stop(); return }
-    }
+  private func confirmBrowser(_ code: String) {
+    guard testMode, browser, child?.arguments == ["-panel", "-web-voice", "-demo"],
+      code.count == 6, code.allSatisfy({ $0.isNumber && $0.isASCII }) else { return }
     do { try input?.fileHandleForWriting.write(contentsOf: Data(("allow " + code + "\n").utf8)) }
     catch { stop() }
   }
   func route() {
-    if testMode { return }
+    guard !testMode, allowVoice, autoListen else { return }
     if !voice { finishListening(); return }
     stopRequest = nil
-    if automatic {
-      if !Inputs.activate() { notice = "Couldn’t switch to the phone microphone. Check voice setup and try again." }
-    } else {
-      Inputs.restore()
-    }
+    if !Inputs.activate() { notice = "Couldn’t switch to the phone microphone. Check voice setup and try again." }
+  }
+  func disableVoice() {
+    guard pocket, connected, allowVoice else { return }
+    do {
+      // The parent pipe is the only authority that can change this grant.
+      // On a write failure revoke the whole session.
+      guard let input else { stop(); return }
+      try input.fileHandleForWriting.write(contentsOf: Data("disable-voice\n".utf8))
+    } catch { stop(); return }
+    pauseVoice()
+    allowVoice = false
+    updateIcon?()
+  }
+  private func pauseVoice() {
+    stopRequest = nil
+    voice = false
+    level = 0
+    if listening.managed { route() }
   }
   func feedback(_ line: String) {
-    guard pocket, connected, !recovering, !viewOnly, !testMode, let input else { return }
+    guard pocket, connected, !recovering, allowVoice, !testMode, let input else { return }
     try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
   }
   private func finishListening() {
@@ -286,28 +249,23 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   func clearSession() {
-    stopRequest = nil
     if let activeSession { ProcessInfo.processInfo.endActivity(activeSession) }
     activeSession = nil
     recovering = false
     preview.hide()
     cameraOn = false
-    voice = false
-    route()
-    level = 0
+    pauseVoice()
     delay = ""
     connected = false
-    peer = Host.current().localizedName ?? "This Mac"
     updateIcon?()
   }
   func stop() {
-    rotate?.cancel()
-    rotate = nil
     pairing = false
     verifyingPhone = false
     phoneDigits = ""
     submitted = false
-    let graceful = pocket && connected
+    awaitingDismissal = false
+    let graceful = pocket
     pocket = false
     let p = child
     child = nil
@@ -315,8 +273,8 @@ func makeCode(_ invitation: String) -> NSImage? {
     input = nil
     if let p, p.isRunning {
       if graceful {
-        // EOF cancels capture immediately. Let the helper send its final
-        // control message and encrypted Close notice after capture stops.
+        stopping = p
+        // Closing the pipe revokes the session. Bound shutdown if the helper stalls.
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
           if p.isRunning { p.terminate() }
         }
@@ -326,22 +284,12 @@ func makeCode(_ invitation: String) -> NSImage? {
     running = false
     browser = false
     webReady = false
-    if let prompt { NSApp.abortModal(); prompt.window.close() }
     clearSession()
+    resetAccess()
   }
-  func share(_ on: Bool) {
-    notice = ""
-    guard on else {
-      stop()
-      return
-    }
-    guard child == nil else { return }
-    guard let ip = testMode ? "127.0.0.1" : privateAddress() else {
-      notice = "Connect to a private network and try again."
-      return
-    }
-    address = ip
-    launch(testMode ? ["-panel", "-demo"] : ["-panel", "-ip", ip])
+  func startNativeTest() {
+    guard testMode, child == nil else { return }
+    launch(["-panel", "-demo"])
   }
   private func launch(_ arguments: [String], key: String? = nil) {
     let p = Process()
@@ -349,32 +297,13 @@ func makeCode(_ invitation: String) -> NSImage? {
     let control = Pipe()
     p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pocketdive-host")
     p.arguments = arguments
-    if arguments.contains("-pocket"), !testMode, let access = TurnAccess.access {
-      var environment = ProcessInfo.processInfo.environment
-      environment["POCKETDIVE_TURN_ACCESS"] = access
-      p.environment = environment
-    }
     p.standardOutput = pipe
     p.standardInput = control
     p.standardError = FileHandle.nullDevice
+    // Let the previous helper release the Serve port before showing a new QR.
     p.terminationHandler = { [weak self] task in
       Task { @MainActor in
-        guard let self, self.child === task else { return }
-        if self.pocket {
-          let joined = self.connected
-          if !joined && (self.submitted || self.verifyingPhone) {
-            self.notice = "The code didn’t match or pairing expired. Scan a new code to try again."
-          }
-          self.stop()
-          self.ended = true
-          if !joined && self.notice.isEmpty { self.notice = "Couldn’t pair. Check your connection and try again." }
-          return
-        }
-        let web = self.browser
-        self.stop()
-        if web { return }
-        self.notice =
-          "Couldn’t run the host. Stop any Terminal copy of Pocketdive and check Keychain access, then turn sharing on again."
+        if self?.stopping === task { self?.stopping = nil }
       }
     }
     do {
@@ -396,8 +325,22 @@ func makeCode(_ invitation: String) -> NSImage? {
             guard let self, await self.take(line, from: p) else { return }
           }
         }
+        // Drain status lines before reporting exit, even for startup errors.
+        await self?.helperExited(p)
       }
     } catch { stop(); notice = "The host helper couldn’t start. Reinstall Pocketdive." }
+  }
+  private func helperExited(_ task: Process) {
+    guard child === task else { return }
+    if pocket {
+      if !connected && (submitted || verifyingPhone) {
+        notice = "The code didn’t match or pairing expired. Scan a new code to try again."
+      } else if !connected && notice.isEmpty {
+        notice = "Couldn’t pair. Check Tailscale and try again."
+      }
+      ended = true
+    }
+    stop()
   }
   private func take(_ line: String, from process: Process) -> Bool {
     guard child === process else { return false }
@@ -410,41 +353,33 @@ func makeCode(_ invitation: String) -> NSImage? {
     let value = String(parts[1])
     switch parts[0] {
     case "pocket":
-      guard pocket, popoverOpen else { return }
+      guard pocket, popoverOpen, !connected, !pairing, qr == nil else { stop(); return }
       // A mismatched helper must never send the phone to a different website.
-      guard value.hasPrefix(pocketdiveSite.absoluteString + "/#pocket="), let code = makeCode(value) else {
+      guard config?.accepts(value) == true, let code = makeCode(value) else {
         stop()
-        notice = "Couldn’t create a Pocketdive code. Reopen the app and try again."
+        notice = "The helper returned an invalid pairing link. Check your Tailscale configuration."
         return
       }
       qr = code
-      rotate = Task { [weak self] in
-        try? await Task.sleep(for: .seconds(105))
-        guard !Task.isCancelled, let self, self.pocket, !self.connected, !self.pairing else { return }
-        self.startPocket()
-      }
     case "verify":
-      guard pocket, popoverOpen, !connected, !submitted, !verifyingPhone, value == "phone"
+      guard pocket, popoverOpen, pairing, !connected, !submitted, !verifyingPhone, value == "phone"
       else { stop(); return }
-      qr = nil
-      pairing = true
       verifyingPhone = true
     case "recovering":
       guard pocket, connected else { return }
       recovering = value == "1"
       if recovering {
-        stopRequest = nil
         preview.hide()
         cameraOn = false
-        voice = false
-        level = 0
-        route()
-        updateIcon?()
+        pauseVoice()
       }
+      updateIcon?()
     case "pairing":
-      if pocket { pairing = true; qr = nil }
+      guard pocket, popoverOpen, !connected, !pairing, qr != nil, value == "1" else { stop(); return }
+      pairing = true
+      qr = nil
     case "photo":
-      guard pocket, connected else { return }
+      guard pocket, connected, !recovering, allowCamera else { return }
       if value == "-" {
         preview.hide()
         cameraOn = false
@@ -455,48 +390,40 @@ func makeCode(_ invitation: String) -> NSImage? {
     case "web": webReady = browser && value == "ready"
     case "confirm": confirmBrowser(value)
     case "ready":
-      guard !browser else { return }
+      guard testMode, !browser else { return }
       qr = makeCode(value)
       running = true
       updateIcon?()
-      if !testMode && !CGPreflightScreenCaptureAccess() {
-        notice = "Allow Screen Recording in Settings to share the Mac’s display."
-      }
     case "session":
       if value == "-" {
-        if pocket { ended = true }
-        clearSession()
+        if pocket { ended = true; stop() } else { clearSession() }
       } else {
+        guard pocket || testMode else { stop(); return }
         if pocket {
-          guard popoverOpen, submitted, value == "pocket" else { stop(); return }
+          guard popoverOpen, submitted, !connected, value == "pocket", let closePopover else { stop(); return }
           connected = true
           qr = nil
           pairing = false
-          rotate?.cancel()
-          let owner = child
-          closePopover?()
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-            guard self.child === owner, self.pocket, self.connected else { return }
-            do { try self.input?.fileHandleForWriting.write(contentsOf: Data("visible\n".utf8)) }
-            catch { self.stop() }
+          if !testMode && activeSession == nil {
+            activeSession = ProcessInfo.processInfo.beginActivity(
+              options: [.idleSystemSleepDisabled], reason: "Pocketdive phone session")
           }
+          awaitingDismissal = true
+          closePopover()
+        } else {
+          connected = true
         }
-        if !testMode && (pocket || browser) && activeSession == nil {
-          activeSession = ProcessInfo.processInfo.beginActivity(
-            options: [.idleSystemSleepDisabled], reason: "Pocketdive phone session")
-        }
-        peer = browser || pocket ? "iPhone browser" : "iPhone · " + value
-        connected = true
         updateIcon?()
       }
     case "voice":
+      guard connected && !recovering && (pocket ? allowVoice : testMode) else { return }
       voice = value == "1"
       level = 0
       route()
-      if voice && autoListen && !testMode { listening.start(remote: true) }
+      if voice && autoListen && !testMode { listening.start() }
       updateIcon?()
     case "stop-listening":
-      guard pocket, connected, !recovering, !viewOnly, !testMode, !voice, autoListen,
+      guard pocket, connected, !recovering, allowVoice, !testMode, !voice, autoListen,
         let number = UInt32(value), number > 0, String(number) == value else { return }
       stopRequest = value
       finishListening()
@@ -504,6 +431,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     case "delay": delay = value + " ms"
     case "error":
       switch value {
+      case "tailscale": notice = "Check Tailscale, HTTPS and your phone configuration. Port 9443 must be free."
       case "pair": notice = "This connection expired or was interrupted. Try a fresh code."
       case "audio": notice = "Voice is unavailable. Finish microphone setup and restart your Mac."
       case "access": notice = "Allow Pocketdive in Accessibility, then retry."
@@ -512,19 +440,6 @@ func makeCode(_ invitation: String) -> NSImage? {
     default: break
     }
   }
-  func setLogin(_ enabled: Bool) {
-    do {
-      if enabled {
-        try SMAppService.mainApp.register()
-      } else {
-        try SMAppService.mainApp.unregister()
-      }
-      refresh()
-      if SMAppService.mainApp.status == .requiresApproval {
-        notice = "Approve Pocketdive in System Settings → Login Items."
-      }
-    } catch { notice = "Install Pocketdive in Applications to use Open at login." }
-  }
   func cancelPermissionWait() {
     permissionWait?.cancel()
     permissionWait = nil
@@ -532,7 +447,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   // The macOS prompts return before the user has chosen. Only re-open a
   // dismissed setup panel if the user is still granting access in Settings.
   func permissions(_ access: Bool, fromSetup: Bool = false) {
-    guard !testMode else { return }
+    guard !testMode, !access || (allowVoice && autoListen) else { return }
     cancelPermissionWait()
     if fromSetup && (access ? AXIsProcessTrusted() : CGPreflightScreenCaptureAccess()) {
       opened()
@@ -551,7 +466,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     permissionWait = Task { @MainActor [weak self] in
       for _ in 0..<120 {
         try? await Task.sleep(for: .seconds(1))
-        guard !Task.isCancelled, let self, child == nil, !privateMode, !installingMic else { return }
+        guard !Task.isCancelled, let self, child == nil, !installingMic else { return }
         guard access ? AXIsProcessTrusted() : CGPreflightScreenCaptureAccess() else { continue }
         if popoverOpen {
           opened()
@@ -563,30 +478,12 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   func checkSetup() {
-    guard !testMode, popoverOpen, child == nil, !installingMic, !privateMode, permissionWait == nil else { return }
-    if !skydiveOK && !viewOnly {
+    guard !testMode, popoverOpen, child == nil, !installingMic, permissionWait == nil else { return }
+    if allowVoice && autoListen && !skydiveOK {
       if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty { opened() }
     } else if !screenOK {
       if CGPreflightScreenCaptureAccess() { opened() }
-    } else if driver && !accessOK && autoListen && AXIsProcessTrusted() { opened() }
-  }
-  func shortcut(_ voice: Bool) {
-    guard AXIsProcessTrusted() else {
-      notice = "Allow Accessibility in Settings to send shortcuts."
-      return
-    }
-    if voice {
-      listening.toggle()
-      return
-    }
-    NSApp.hide(nil)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-      for down in [true, false] {
-        let e = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down)
-        e?.flags = .maskControl
-        e?.post(tap: .cghidEventTap)
-      }
-    }
+    } else if allowVoice && driver && !accessOK && autoListen && AXIsProcessTrusted() { opened() }
   }
 }
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
@@ -599,7 +496,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   func applicationDidFinishLaunching(_ n: Notification) {
     model.testMode = CommandLine.arguments.contains("--self-test")
     if model.testMode {
-      model.share(true)
+      model.startNativeTest()
       DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
         let m = self.model
         let ready = m.running && m.qr != nil && m.driver == (Inputs.cable != nil)
@@ -640,10 +537,6 @@ func makeCode(_ invitation: String) -> NSImage? {
       if let self, self.model.voice { self.model.feedback("listening") }
     }
     model.listening.report = { [weak self] text in self?.model.notice = text }
-    if !model.listening.register() {
-      model.notice = "Control–Option–Space is in use by another app."
-    }
-    Inputs.restore()
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.button?.target = self
     item.button?.action = #selector(toggle)
@@ -664,14 +557,23 @@ func makeCode(_ invitation: String) -> NSImage? {
     DistributedNotificationCenter.default().addObserver(
       self, selector: #selector(stopBrowser), name: Notification.Name("com.apple.screenIsLocked"), object: nil)
 
-    // Open at login never starts an unattended private listener.
-    if !model.browser {
-      // The status button may not have a screen until the next AppKit pass.
-      DispatchQueue.main.async { [weak self] in
-        guard let self, !self.pop.isShown, self.model.child == nil else { return }
-        self.toggle()
-      }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(displaysChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    // Opening the app only shows the access choices. Pairing requires a local click.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.pop.isShown, self.model.child == nil else { return }
+      self.toggle()
     }
+  }
+  @objc func displaysChanged() {
+    if model.pocket {
+      // A new monitor never expands or changes the active display grant.
+      guard CGDisplayIsActive(model.selectedDisplay) == 0 else { return }
+      model.stop()
+      model.ended = true
+      model.notice = "The shared display became unavailable. Choose another display and pair again."
+    }
+    model.refreshDisplays()
   }
   func popoverDidClose(_ notification: Notification) {
     if let window = menuWindow {
@@ -704,14 +606,10 @@ func makeCode(_ invitation: String) -> NSImage? {
     if model.child != nil { model.stop() }
     pop.performClose(nil)
   }
-  func application(_ app: NSApplication, open urls: [URL]) {
-    if let url = urls.first, !CommandLine.arguments.contains("--self-test") {
-      model.connectBrowser(url)
-    }
-  }
   func icon() {
     let badge = model.voice ? "mic.fill" : model.connected ? "iphone.gen3" : model.running ? "display" : nil
     item.button?.image = MenuMark.image(status: badge)
+    item.button?.title = model.recovering ? " Paired" : model.connected ? (model.voice ? " Mic live" : " Sharing") : ""
     item.button?.toolTip = "Pocketdive · " + model.status
   }
   @objc func toggle() {
@@ -735,10 +633,6 @@ func makeCode(_ invitation: String) -> NSImage? {
 }
 @main struct Main {
   @MainActor static func main() {
-    if CommandLine.arguments.contains("--turn-id") {
-      print(TurnAccess.enrollmentID())
-      return
-    }
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate

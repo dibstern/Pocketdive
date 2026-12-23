@@ -1,14 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// One scan from the menu app. JPEG frames and PCM stay inside WebRTC.
+// One scan from the menu app. Supports WebRTC data channels or a private socket.
 // A frame is requested after the previous one decodes, bounding latency on
 // slower networks. Camera images and audio never go to the pairing service.
 export type ListeningState = "off" | "idle" | "starting" | "listening" | "stopping" | "stopped" | "unknown"
+// A WebRTC data channel or one logical stream on the private WebSocket.
+export interface PocketChannel {
+  readonly label: string
+  readonly readyState: string
+  readonly bufferedAmount: number
+  binaryType: BinaryType
+  onmessage: ((event: MessageEvent) => void) | null
+  onopen: ((event: Event) => void) | null
+  onerror: ((event: RTCErrorEvent) => void) | null
+  onclose: ((event: Event) => void) | null
+  send(data: string): void
+  send(data: ArrayBuffer): void
+  send(data: Uint8Array<ArrayBuffer>): void
+  close(): void
+}
+
+type Welcome = {
+  count: number
+  voice: boolean
+  resume?: string
+  rejoin?: boolean
+  camera?: boolean
+}
 export class Pocket {
   private sync = false
   private pendingStop = ""
   private statusTimer?: number
-  private control?: RTCDataChannel
-  private images?: RTCDataChannel
+  private control?: PocketChannel
+  private images?: PocketChannel
   private ready = false
   private live = false
   private selected = 0
@@ -33,14 +56,14 @@ export class Pocket {
   private closed = false
   constructor(
     private verify: (code: string) => void,
-    private welcome: (count: number, voice: boolean, resume?: string, rejoin?: boolean) => void,
+    private welcome: (info: Welcome) => void,
     private warn: (text: string) => void,
     private end: () => void,
     private lost: () => void,
     private muted: (reason?: string) => void,
     private status: (state: ListeningState) => void,
   ) {}
-  bind(channel: RTCDataChannel) {
+  bind(channel: PocketChannel) {
     if (this.closed) return channel.close()
     if (channel.label === "pocketdive" && !this.control) {
       this.control = channel
@@ -115,7 +138,13 @@ export class Pocket {
             this.remoteMeter = msg.voice === true && msg.micMeter === true
             this.sync = msg.voice === true && msg.sync === true
             this.status(this.sync ? "idle" : "off")
-            this.welcome(msg.count, msg.voice === true, msg.resume, msg.rejoin === true)
+            this.welcome({
+              count: msg.count,
+              voice: msg.voice === true,
+              camera: msg.camera === true,
+              resume: msg.resume,
+              rejoin: msg.rejoin === true,
+            })
             this.send("ping")
           }
         } catch {
@@ -278,7 +307,13 @@ export class Pocket {
       if (!this.closed) this.status("unknown")
     }, 6500)
   }
-  stopMic(verify = false) {
+  disableVoice() {
+    this.sync = false
+    this.pendingStop = ""
+    clearTimeout(this.statusTimer)
+    this.stopMic(false, false)
+  }
+  stopMic(verify = false, notify = true) {
     // A background tab may be muted already. Keep the pending stop timeout.
     if (this.closed || verify || this.mic) clearTimeout(this.statusTimer)
     clearInterval(this.micTimer)
@@ -302,7 +337,7 @@ export class Pocket {
       this.pendingStop = String(id)
       this.awaitStatus("stopping")
       this.send("stop-listening " + this.pendingStop)
-    } else if (wasLive) {
+    } else if (wasLive && notify) {
       this.send("mute")
     }
   }

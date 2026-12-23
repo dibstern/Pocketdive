@@ -2,7 +2,7 @@
 import CryptoKit
 import Foundation
 
-// Exercise the same URL parser, approval pipe, meter and teardown as a browser.
+// Exercise the legacy local voice bridge, approval pipe, meter and teardown.
 // This path runs only with the synthetic host. It cannot select a device or
 // invoke Skydive. No invitation, secret or comparison code is printed.
 @MainActor
@@ -13,12 +13,12 @@ extension Model {
     guard testMode, child == nil else { throw TestError.unavailable }
     let key = SymmetricKey(size: .bits256)
     let hex = key.withUnsafeBytes { bytes in bytes.map { String(format: "%02x", $0) }.joined() }
-    connectBrowser(URL(string: "pocketdive-voice://connect/#" + hex)!)
+    startVoiceTest(key: hex)
     defer { stop() }
     guard browser, child?.arguments == ["-panel", "-web-voice", "-demo"] else {
       throw TestError.unavailable
     }
-    share(true)
+    startNativeTest()
     guard browser, !running, qr == nil else { throw TestError.unexpected }
     try await waitFor { self.webReady }
     var request = URLRequest(url: URL(string: "ws://127.0.0.1:49877/voice")!)

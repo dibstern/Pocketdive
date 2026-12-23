@@ -12,9 +12,4 @@
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Accept secure remote sessions from the iPhone you paired with this Mac.</string>
-<key>CFBundleURLTypes</key><array><dict>
-<key>CFBundleURLName</key><string>local.pocketdive.mac.voice</string>
-<key>CFBundleURLSchemes</key><array><string>pocketdive-voice</string></array>
-<key>CFBundleTypeRole</key><string>Viewer</string>
-</dict></array>
 </dict></plist>

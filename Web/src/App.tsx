@@ -19,6 +19,7 @@ import {
 } from "lucide-react"
 import { Session, type State } from "./session"
 import { Mac, Phone } from "./Live"
+import { Brand } from "./Brand"
 import { restore, forget } from "./grant"
 
 // Only move new visits. An older Mac's QR and a returning phone must stay
@@ -44,27 +45,6 @@ const archive = (kind: "Mac" | "source") => `/downloads/Pocketdive-${macVersion}
 
 export type Panel = "guide" | "audio" | "privacy" | "install"
 export type LiveProps = { s: State; link: Session; show: (which: Panel) => void }
-export function Brand() {
-  return (
-    <div className="brand">
-      <svg width="38" height="38" viewBox="0 0 48 48" aria-hidden="true">
-        <path
-          d="M2 24a22 22 0 0 1 44 0l-8-3Q35 7 24 2q8 8 10 20l-10-2-10 2Q16 10 24 2 13 7 10 21Z"
-          fill="currentColor"
-        />
-        <path
-          d="m5 26 15 13m-7-14 9 13m21-12L28 39m7-14-9 13"
-          stroke="currentColor"
-          fill="none"
-          strokeWidth="2.6"
-          strokeLinecap="round"
-        />
-        <rect x="19" y="33" width="10" height="14" rx="3" fill="currentColor" />
-      </svg>
-      Pocketdive
-    </div>
-  )
-}
 const sourceURL = macVersion ? archive("source") : "https://pocketdive.ai/source/Pocketdive-source.zip"
 
 function ProjectLink() {

@@ -21,6 +21,8 @@ class SourceTests(unittest.TestCase):
             "Pocketdive.app/Info.plist",
             "Host/host",
             "dist/output",
+            "Web/dist-private/index.html",
+            "tailscale.json",
             "tests/session.har",
             "../out",
             "/tmp/file",
@@ -35,6 +37,7 @@ class SourceTests(unittest.TestCase):
         token = b"z" * 43
         for prefix in (
             b"#pocket=",
+            b"#tail=",
             b"#join=",
             b"%23join%3D",
             b"R1:" + b"127.0.0.1:darwin:",

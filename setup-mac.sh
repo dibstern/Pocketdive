@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 root="$PWD"
 [[ "$(uname -sm)" == "Darwin arm64" ]] || { echo "Use an Apple silicon Mac." >&2; exit 1; }
-for tool in go swiftc xcrun curl pkgutil ditto codesign; do command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }; done
+for tool in go node npm swiftc xcrun curl pkgutil ditto codesign; do command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }; done
 xcrun --sdk macosx --show-sdk-path >/dev/null || { echo "Install the macOS Command Line Tools." >&2; exit 1; }
 (cd Host && go mod download && go mod verify && go test ./... && go vet ./...)
 mkdir -p "$root/.build" "$root/dist"

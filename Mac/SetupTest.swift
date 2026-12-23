@@ -8,36 +8,82 @@ import SwiftUI
     guard testMode, child == nil, testStopListening() else { return false }
     let sample = Model()
     sample.testMode = true
-    sample.continueWithoutVoice()
-    guard sample.viewOnly, !sample.readyForQR, sample.child == nil else { return false }
-    sample.screenOK = true
-    guard sample.readyForQR, sample.child == nil else { return false }
-    sample.screenOK = false
-    sample.viewOnly = false
-    sample.driver = true
-    sample.skydiveOK = true
-    sample.accessOK = false
-    guard !sample.readyForQR else { return false }
+    sample.displays = [Display(id: 10, name: "Main"), Display(id: 11, name: "External")]
+    sample.selectedDisplay = 10
+    sample.driver = false
+    guard sample.allowVoice, !sample.allowCamera, sample.autoListen,
+      !sample.readyForQR, sample.sessionArguments == nil, sample.child == nil else { return false }
     let host = NSHostingController(rootView: Panel(m: sample))
     let measured = host.sizeThatFits(in: CGSize(width: 358, height: sample.menuHeight))
     guard measured.height < 400, abs(measured.height - host.view.fittingSize.height) < 1 else { return false }
     sample.screenOK = true
-    guard sample.readyForQR == !sample.autoListen else { return false }
+    sample.allowVoice = false
+    guard sample.sessionArguments == ["-panel", "-tailscale", "-displays", "10"] else { return false }
+    sample.selectedDisplay = 99
+    guard sample.sessionArguments == nil else { return false }
+    sample.selectedDisplay = 11
+    sample.allowCamera = true
+    guard sample.sessionArguments == ["-panel", "-tailscale", "-displays", "11", "-allow-camera"] else { return false }
+    sample.allowVoice = true
+    guard !sample.readyForQR else { return false }
+    sample.driver = true
+    sample.autoListen = false
+    guard sample.readyForQR, sample.sessionArguments?.last == "-allow-voice" else { return false }
+    sample.autoListen = true
+    sample.skydiveOK = true
+    guard !sample.readyForQR else { return false }
     sample.accessOK = true
-    guard sample.readyForQR, MenuMark.image().isTemplate, MenuMark.image().isValid else { return false }
+    guard sample.sessionArguments?.last == "-sync-voice", MenuMark.image().isTemplate, MenuMark.image().isValid
+    else { return false }
+    sample.dismissed()
+    guard sample.allowVoice, !sample.allowCamera, sample.autoListen else { return false }
     sample.pocket = true
+    sample.connected = true
+    sample.input = Pipe()
+    sample.event("voice 1")
+    guard sample.voice else { return false }
+    sample.event("recovering 1")
+    guard !sample.voice, sample.recovering, sample.connected else { return false }
+    sample.disableVoice()
+    guard !sample.allowVoice, sample.connected, let pipe = sample.input,
+      pipe.fileHandleForReading.availableData == Data("disable-voice\n".utf8) else { return false }
+    sample.event("recovering 0")
+    sample.event("voice 1")
+    guard !sample.recovering, !sample.voice, !sample.allowVoice else { return false }
+    sample.event("session -")
+    guard !sample.pocket, !sample.connected, sample.allowVoice else { return false }
     sample.popoverOpen = true
     let testKey = String(repeating: "A", count: 43)
-    sample.event("pocket https://example.org/#pocket=" + testKey)
-    guard sample.qr == nil, !sample.pocket else { return false }
+    let config = TailscaleConfig(host: "mac.example.ts.net")
+    for prefix in [
+      "https://example.org/#tail=", "https://other.example.ts.net:9443/#tail=",
+      "http://mac.example.ts.net:9443/#tail=", "https://mac.example.ts.net:443/#tail=",
+      "https://mac.example.ts.net:9443/?tail=", "https://mac.example.ts.net:9443/#tail=x",
+    ] {
+      sample.pocket = true
+      sample.config = config
+      sample.event("pocket " + prefix + testKey)
+      guard sample.qr == nil, !sample.pocket else { return false }
+    }
     sample.pocket = true
-    sample.event("pocket https://pocketdive.ai/#pocket=" + testKey)
+    sample.config = config
+    sample.event("pocket https://mac.example.ts.net:9443/#tail=" + testKey)
     guard sample.qr != nil else { return false }
     sample.event("session pocket")
     guard !sample.connected, !sample.pocket else { return false }
     sample.pocket = true
     sample.event("verify phone")
-    guard sample.verifyingPhone, !sample.canApprove else { return false }
+    guard !sample.verifyingPhone, !sample.pocket else { return false }
+    func simulateScan() {
+      sample.popoverOpen = true
+      sample.pocket = true
+      sample.config = config
+      sample.event("pocket https://mac.example.ts.net:9443/#tail=" + testKey)
+      sample.event("pairing 1")
+      sample.event("verify phone")
+    }
+    simulateScan()
+    guard sample.qr == nil, sample.verifyingPhone, !sample.canApprove else { return false }
     for invalid in ["1", "00000", "a12345", "1234567", "１２３４５６"] {
       sample.phoneDigits = invalid
       guard !sample.canApprove else { return false }
@@ -46,6 +92,18 @@ import SwiftUI
     guard sample.canApprove else { return false }
     sample.dismissed()
     guard !sample.canApprove, !sample.verifyingPhone, sample.phoneDigits.isEmpty else { return false }
+    simulateScan()
+    let approval = Pipe()
+    sample.input = approval
+    sample.closePopover = { [weak sample] in sample?.dismissed() }
+    sample.phoneDigits = "001234"
+    sample.approvePhone()
+    sample.event("session pocket")
+    guard sample.connected, !sample.popoverOpen else { return false }
+    sample.dismissed()
+    sample.stop()
+    guard approval.fileHandleForReading.readDataToEndOfFile() == Data("allow 001234\nvisible\n".utf8)
+      else { return false }
     let rects = [CGRect(x: 0, y: 0, width: 1512, height: 949),
                  CGRect(x: -1024, y: 40, width: 1024, height: 540),
                  CGRect(x: 80, y: -900, width: 1280, height: 800)]

@@ -1,12 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-only
-set -eu
+# Select the phone locally and build. No listener or pairing until the user
+# opens the Mac menu and explicitly chooses Show pairing code.
+set -euo pipefail
 cd "$(dirname "$0")"
-if [[ ! -x ./PocketdiveHost-Mac ]]; then (cd Host && go build -trimpath -o ../PocketdiveHost-Mac .); fi
-./PocketdiveHost-Mac
-echo "Type the private IP to allow paired phones to view the main display and send voice."
-echo "The QR and R1 code grant ongoing access. Keep this window private."
-echo "Leave blank to cancel. Stop the server with Control-C."
-read -r ip
-[[ -n "$ip" ]] || exit 0
-exec ./PocketdiveHost-Mac -ip "$ip" -pair
+[[ "$(uname -sm)" == "Darwin arm64" ]] || { echo "Use an Apple silicon Mac." >&2; exit 1; }
+echo "Connect both devices to Tailscale and enable MagicDNS and HTTPS first."
+echo "Enter your phone’s Tailscale name or IP to select it. Leave blank to cancel."
+read -r phone
+[[ -n "$phone" ]] || exit 0
+(cd Host && go run . -configure-phone "$phone")
+exec bash setup-mac.sh

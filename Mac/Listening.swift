@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AppKit
-import Carbon
+import ApplicationServices
 
 @MainActor final class Listening {
   enum Action { case start, stop, pending }
@@ -9,25 +9,7 @@ import Carbon
   private(set) var stopping = false
   private var listening = false
   var ready: (() -> Void)?
-  var hotkey: EventHotKeyRef?
   var report: ((String) -> Void)?
-  func register() -> Bool {
-    var spec = EventTypeSpec(
-      eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-    let ok = InstallEventHandler(
-      GetApplicationEventTarget(),
-      { _, _, ctx in
-        guard let ctx else { return OSStatus(eventNotHandledErr) }
-        let listener = Unmanaged<Listening>.fromOpaque(ctx).takeUnretainedValue()
-        Task { @MainActor in listener.toggle() }
-        return noErr
-      }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), nil)
-    guard ok == noErr else { return false }
-    return RegisterEventHotKey(
-      UInt32(kVK_Space), UInt32(controlKey | optionKey),
-      EventHotKeyID(signature: 0x5044_4956, id: 1), GetApplicationEventTarget(), 0, &hotkey)
-      == noErr
-  }
   func attr(_ el: AXUIElement, _ key: String) -> CFTypeRef? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(el, key as CFString, &value) == .success else { return nil }
@@ -67,36 +49,25 @@ import Carbon
   func press(_ b: AXUIElement) -> Bool {
     AXUIElementPerformAction(b, kAXPressAction as CFString) == .success
   }
-  func toggle() {
-    guard !stopping else { return }
-    if let (state, b) = button(), state != .start {
-      work?.cancel()
-      if !press(b) { report?("Couldn’t mute Skydive. Check its microphone.") }
-      return
-    }
-    start(remote: false)
-  }
-  func start(remote: Bool) {
+  func start() {
     work?.cancel()
     stopping = false
     listening = false
-    if remote { managed = true }
+    managed = true
     work = Task { [weak self] in
       guard let self else { return }
       guard AXIsProcessTrusted() else {
         report?("Allow Pocketdive in Accessibility to operate Skydive’s microphone button.")
         return
       }
-      if remote {
-        for _ in 0..<12 {
-          if let cable = Inputs.cable, Inputs.current == cable { break }
-          try? await Task.sleep(for: .milliseconds(50))
-        }
-        guard !Task.isCancelled else { return }
-        guard let cable = Inputs.cable, Inputs.current == cable else {
-          report?("Skydive stayed muted. In Settings → Advanced, turn on “Use iPhone as Mac mic” and try again.")
-          return
-        }
+      for _ in 0..<12 {
+        if let cable = Inputs.cable, Inputs.current == cable { break }
+        try? await Task.sleep(for: .milliseconds(50))
+      }
+      guard !Task.isCancelled else { return }
+      guard let cable = Inputs.cable, Inputs.current == cable else {
+        report?("Skydive stayed muted. Check the BlackHole input and try again.")
+        return
       }
       guard
         !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive")
@@ -119,7 +90,7 @@ import Carbon
         if let (state, b) = button() {
           if state == .stop {
             listening = true
-            if remote { ready?() }
+            ready?()
             report?("")
             return
           }

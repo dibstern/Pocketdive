@@ -51,3 +51,6 @@ __pycache__/
 
 # Mac downloads exist only in a separately prepared web staging tree.
 /Web/downloads/
+
+# Local Tailscale device selection
+tailscale.json
