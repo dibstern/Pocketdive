@@ -4,7 +4,9 @@
 
 ## Trust boundaries
 
-The menu launches the bundled helper with exactly one display ID and the chosen audio and camera permissions. The helper checks the saved device selection against local Tailscale status, listens on a fresh IPv4 loopback port and starts foreground HTTPS Serve on port 9443. It verifies the proxy configuration before sending the QR through the private parent pipe. A missing configuration, mismatched account, unsupported device or occupied Serve port prevents startup. No global Serve reset or policy edit runs.
+On opening the setup menu or choosing **Refresh**, the bundled helper reads local `tailscale status --json`. The picker shows the MagicDNS name, operating system and online status of visible, untagged peers owned by the same user. Discovery requires neither a Tailscale API key nor a network listener. No device is preapproved. A sleeping device can still be selected.
+
+Each session starts with an explicit choice. The menu passes the chosen node’s stable ID, the expected Mac DNS name, exactly one display ID and the chosen audio and camera permissions to the helper. The helper checks local Tailscale status again, pins the login and addresses in memory, listens on a fresh IPv4 loopback port and starts foreground HTTPS Serve on port 9443. It verifies the proxy configuration before sending the QR through the private parent pipe. A mismatched host, missing device, ineligible account or occupied Serve port prevents startup. It rechecks identity and addresses at pairing and reconnection. Reusing a phone’s name cannot transfer its pairing. No global Serve reset or policy edit runs.
 
 Every HTTP request must come over loopback with the expected hostname, forwarded HTTPS scheme, host, phone IP and Tailscale login. The helper rejects Funnel traffic. State changes and WebSocket upgrades require the exact HTTPS origin. Static content comes from a small set of bundled assets with a restrictive content security policy. Screen images, audio and camera chunks share a single WebSocket over the same HTTPS service. This avoids separate WebRTC routes, public signalling and application STUN or TURN servers. TCP packet loss can delay other media on a slow link.
 
@@ -37,7 +39,7 @@ The final step requires an Apple silicon Mac. To use an existing test Chromium, 
 
 Before relying on a real session, check the following with a non-sensitive display.
 
-- Confirm only the selected phone can load the page. Check that a wrong code, a dismissed prompt and a reused QR cannot grant access.
+- Check the names and online status against Tailscale. Confirm only the selected device can load the page. End the session, choose a different device and confirm the original phone no longer has access. Check that a wrong code, a dismissed prompt and a reused QR cannot grant access.
 - Verify the one chosen display, the visible menu status, the camera opt-in, microphone level, mute and restoration of the previous Mac input. Verify voice stays blocked after **Turn off voice for this session**, including across Wi-Fi to mobile data handoff.
 - Test a long interruption and return to the same tab. Confirm camera and mic remain off, even with existing browser permissions. Try ending on both devices, during an outage and by locking the Mac. Check the old tab cannot rejoin a new pairing and the temporary Serve route disappears.
 - Verify reopening creates a new code and resets the access choices. Confirm the public website, native R1 pairing and browser voice bridge are absent from the menu. The upstream standalone tools and web build in this repository remain separate development targets with different security properties.

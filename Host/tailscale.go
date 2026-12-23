@@ -5,11 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/netip"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,62 +17,128 @@ import (
 
 const servePort = "9443"
 
-var errTail = errors.New("check Tailscale, HTTPS, the configured phone and Serve port 9443")
+var errTail = errors.New("check Tailscale, HTTPS, the selected device and Serve port 9443")
 var magicHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.]ts[.]net$`)
 
-// The Mac and phone must be user-owned nodes on the same account. Pin the
-// stable node ID as well as addresses, so reassignment requires local setup.
+// The Mac and phone must be untagged nodes on the same account. A session
+// pins the selected node ID, login and addresses in memory until it ends.
 type tailConfig struct {
-	Host     string       `json:"host"`
-	Login    string       `json:"login"`
-	PhoneID  string       `json:"phoneID"`
-	PhoneIPs []netip.Addr `json:"phoneIPs"`
+	Host, Login, PhoneID string
+	PhoneIPs             []netip.Addr
 }
 
 func (c tailConfig) authority() string { return c.Host + ":" + servePort }
 
-type tailNode struct {
-	ID, DNSName  string
-	UserID       uint64
-	Tags         []string
-	TailscaleIPs []netip.Addr
-}
-type tailStatus struct {
-	BackendState string
-	Self         tailNode
-	Peer         map[string]tailNode
-	User         map[string]struct{ LoginName string }
-	CertDomains  []string
+func (c tailConfig) sameDevice(other tailConfig) bool {
+	return c.Host == other.Host && c.Login == other.Login && c.PhoneID == other.PhoneID &&
+		slices.Equal(c.PhoneIPs, other.PhoneIPs)
 }
 
-func (s tailStatus) config(phone string) (tailConfig, error) {
+type tailNode struct {
+	ID, DNSName, OS string
+	Online          bool
+	UserID          uint64
+	Tags            []string
+	TailscaleIPs    []netip.Addr
+}
+type tailStatus struct {
+	BackendState   string
+	Self           tailNode
+	Peer           map[string]tailNode
+	User           map[string]struct{ LoginName string }
+	CertDomains    []string
+	CurrentTailnet *struct{ MagicDNSEnabled bool }
+}
+
+// Only the picker fields cross the helper pipe. Keep the login, IPs, raw
+// status and details of other users' devices out of the menu's JSON.
+type tailDevice struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	OS     string `json:"os"`
+	Online bool   `json:"online"`
+	cfg    tailConfig
+}
+
+type tailDeviceList struct {
+	Host    string       `json:"host"`
+	Devices []tailDevice `json:"devices"`
+}
+
+func (d tailDevice) mobile() bool {
+	return strings.EqualFold(d.OS, "iOS") || strings.EqualFold(d.OS, "Android")
+}
+
+var tailIPv4 = netip.MustParsePrefix("100.64.0.0/10")
+var tailIPv6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+
+func (s tailStatus) devices() (tailDeviceList, error) {
 	host := strings.TrimSuffix(s.Self.DNSName, ".")
 	login := s.User[strconv.FormatUint(s.Self.UserID, 10)].LoginName
-	if s.BackendState != "Running" || !magicHost.MatchString(host) || s.Self.UserID == 0 || len(s.Self.Tags) != 0 || login == "" || !slices.Contains(s.CertDomains, host) {
-		return tailConfig{}, errors.New("connect an untagged Mac and enable MagicDNS and HTTPS certificates in Tailscale")
+	if s.BackendState != "Running" {
+		return tailDeviceList{}, errors.New("Connect Tailscale on this Mac, then refresh the device list.")
 	}
+	if s.Self.UserID == 0 || len(s.Self.Tags) != 0 || login == "" {
+		return tailDeviceList{}, errors.New("Sign in to Tailscale on an untagged Mac with the same account as your phone.")
+	}
+	if (s.CurrentTailnet != nil && !s.CurrentTailnet.MagicDNSEnabled) || !magicHost.MatchString(host) || !slices.Contains(s.CertDomains, host) {
+		return tailDeviceList{}, errors.New("Enable MagicDNS and HTTPS certificates in Tailscale DNS settings, then refresh.")
+	}
+	list := tailDeviceList{Host: host, Devices: []tailDevice{}}
 	_, suffix, _ := strings.Cut(host, ".")
-	var cfg tailConfig
+	seen := make(map[string]bool)
 	for _, p := range s.Peer {
 		dns := strings.TrimSuffix(p.DNSName, ".")
-		short, tail, ok := strings.Cut(dns, ".")
-		if !ok || tail != suffix || phone == "" || (phone != short && phone != dns && !slices.ContainsFunc(p.TailscaleIPs, func(ip netip.Addr) bool { return ip.String() == phone })) {
+		short, tail, _ := strings.Cut(dns, ".")
+		if !magicHost.MatchString(dns) || tail != suffix || dns == host || p.ID == "" || p.ID == s.Self.ID ||
+			p.UserID != s.Self.UserID || len(p.Tags) != 0 || len(p.TailscaleIPs) == 0 {
 			continue
 		}
-		if cfg.PhoneID != "" || p.ID == "" || p.UserID != s.Self.UserID || len(p.Tags) != 0 || len(p.TailscaleIPs) == 0 {
-			return tailConfig{}, errTail
+		if slices.ContainsFunc(p.TailscaleIPs, func(ip netip.Addr) bool {
+			return !tailIPv4.Contains(ip) && !tailIPv6.Contains(ip)
+		}) {
+			continue
 		}
-		for _, ip := range p.TailscaleIPs {
-			if !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(ip) {
-				return tailConfig{}, errTail
+		if seen[p.ID] {
+			return tailDeviceList{}, errors.New("Tailscale returned duplicate device IDs. Reconnect Tailscale and refresh.")
+		}
+		seen[p.ID] = true
+		ips := slices.Clone(p.TailscaleIPs)
+		slices.SortFunc(ips, netip.Addr.Compare)
+		list.Devices = append(list.Devices, tailDevice{
+			ID: p.ID, Name: short, OS: p.OS, Online: p.Online,
+			cfg: tailConfig{Host: host, Login: login, PhoneID: p.ID, PhoneIPs: ips},
+		})
+	}
+	// Keep sleeping phones selectable. Online status is a hint, never an
+	// authorization decision. MagicDNS names identify devices in the UI only.
+	slices.SortFunc(list.Devices, func(a, b tailDevice) int {
+		if a.Online != b.Online {
+			if a.Online {
+				return -1
+			}
+			return 1
+		}
+		if a.mobile() != b.mobile() {
+			if a.mobile() {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return list, nil
+}
+
+func (list tailDeviceList) selectPhone(phoneID, expectedHost string) (tailConfig, error) {
+	if expectedHost == list.Host && expectedHost != "" && phoneID != "" {
+		for _, d := range list.Devices {
+			if d.ID == phoneID {
+				return d.cfg, nil
 			}
 		}
-		cfg = tailConfig{host, login, p.ID, p.TailscaleIPs}
 	}
-	if cfg.PhoneID == "" {
-		return cfg, errors.New("choose the MagicDNS name or Tailscale IP of a visible phone owned by this account")
-	}
-	return cfg, nil
+	return tailConfig{}, errTail
 }
 
 // The menu has a limited PATH. Never resolve executables relative to the
@@ -100,75 +164,21 @@ func tailJSON(ctx context.Context, out any, args ...string) error {
 	}
 	return nil
 }
-func tailPath() (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
+
+func readTailDevices(ctx context.Context) (tailDeviceList, error) {
+	var status tailStatus
+	if tailJSON(ctx, &status, "status", "--json") != nil {
+		return tailDeviceList{}, errors.New("Install or open Tailscale on this Mac, connect, then refresh the device list.")
 	}
-	return filepath.Join(dir, "Pocketdive", "tailscale.json"), nil
+	return status.devices()
 }
 
-// This explicit setup command is the only writer. Building and testing
-// don't start Serve, modify tailnet policy or change the selected phone.
-func configurePhone(name string) error {
-	var status tailStatus
-	if err := tailJSON(context.Background(), &status, "status", "--json"); err != nil {
-		return err
-	}
-	cfg, err := status.config(name)
-	if err != nil {
-		return err
-	}
-	path, err := tailPath()
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".phone-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	err = json.NewEncoder(file).Encode(cfg)
-	closeErr := file.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = os.Rename(file.Name(), path); err != nil {
-		return err
-	}
-	fmt.Println("Phone selected. Open Pocketdive to start a private session.")
-	return nil
-}
-func configuredTail(ctx context.Context) (tailConfig, error) {
-	path, err := tailPath()
+func selectedTail(ctx context.Context, phoneID, expectedHost string) (tailConfig, error) {
+	list, err := readTailDevices(ctx)
 	if err != nil {
 		return tailConfig{}, err
 	}
-	var saved tailConfig
-	data, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(data, &saved) != nil || len(saved.PhoneIPs) == 0 {
-		return tailConfig{}, errTail
-	}
-	var status tailStatus
-	if tailJSON(ctx, &status, "status", "--json") != nil {
-		return tailConfig{}, errTail
-	}
-	current, err := status.config(saved.PhoneIPs[0].String())
-	if err != nil || current.Host != saved.Host || current.PhoneID != saved.PhoneID || current.Login != saved.Login || len(current.PhoneIPs) != len(saved.PhoneIPs) {
-		return tailConfig{}, errTail
-	}
-	for _, ip := range current.PhoneIPs {
-		if !slices.Contains(saved.PhoneIPs, ip) {
-			return tailConfig{}, errTail
-		}
-	}
-	return current, nil
+	return list.selectPhone(phoneID, expectedHost)
 }
 
 type serveConfig struct {

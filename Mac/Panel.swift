@@ -71,7 +71,49 @@ struct Panel: View {
         ProgressView().controlSize(.small)
         Text("Setting up your microphone…").font(.headline)
       }
-    } else if !m.screenOK {
+    } else {
+      devicePicker
+      if m.config?.devices.isEmpty == false { sharingOptions }
+    }
+  }
+
+  private var devicePicker: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      HStack {
+        Label("Tailscale device", systemImage: "network").font(.headline)
+        Spacer()
+        if m.discovering {
+          ProgressView().controlSize(.small)
+        } else {
+          Button { m.refreshDevices() } label: {
+            Label("Refresh", systemImage: "arrow.clockwise")
+          }.buttonStyle(.plain).foregroundStyle(blue)
+        }
+      }
+      if m.discovering {
+        detail("Looking for your devices…")
+      } else if let config = m.config {
+        if config.devices.isEmpty {
+          detail("No eligible devices found. Sign in to Tailscale on your phone with the same account, then refresh.")
+        } else {
+          Picker("Tailscale device", selection: $m.selectedDeviceID) {
+            Text("Choose a device…").tag("")
+            ForEach(config.devices) { device in
+              Text(verbatim: device.label).tag(device.id)
+            }
+          }.labelsHidden().frame(maxWidth: .infinity)
+          if m.selectedDevice?.online == false {
+            detail("This device appears offline. Open Tailscale on it before scanning.")
+          }
+        }
+      } else {
+        detail(m.discoveryError.isEmpty ? "Connect Tailscale on this Mac and refresh the device list." : m.discoveryError)
+      }
+    }
+  }
+
+  @ViewBuilder private var sharingOptions: some View {
+    if !m.screenOK {
       heading("Show your Mac on your phone", "display")
       detail("Allow Screen Recording, then choose one display to share.")
       action("Allow screen access", "display") { m.permissions(false, fromSetup: true) }
@@ -145,7 +187,9 @@ struct Panel: View {
   private var verification: some View {
     VStack(alignment: .leading, spacing: 12) {
       heading("Check your phone", "lock.iphone")
-      detail("Enter the six digits from your phone within one minute. You have one attempt.")
+      if let device = m.selectedDevice {
+        detail("Enter the six digits from \(device.name) within one minute. You have one attempt.")
+      }
       TextField("6-digit code", text: $m.phoneDigits)
         .font(.system(size: 24, weight: .medium, design: .monospaced))
         .multilineTextAlignment(.center).textFieldStyle(.roundedBorder)
@@ -164,7 +208,10 @@ struct Panel: View {
 
   private var pairing: some View {
     VStack(spacing: 11) {
-      Text(m.pairing ? "Connecting…" : "Scan with your iPhone camera").font(.system(size: 18, weight: .semibold))
+      if let device = m.selectedDevice {
+        Text(m.pairing ? "Connecting to \(device.name)…" : "Scan with \(device.name)")
+          .font(.system(size: 18, weight: .semibold))
+      }
       if let qr = m.qr {
         code(qr)
         if let host = m.config?.host { detail("Check the link opens \(host) on port 9443.") }
@@ -180,6 +227,7 @@ struct Panel: View {
   private var live: some View {
     VStack(alignment: .leading, spacing: 14) {
       heading(m.recovering ? "Waiting for your phone" : "Sharing over Tailscale", "iphone.gen3")
+      if let device = m.selectedDevice { detail("Paired device · \(device.name)") }
       if m.recovering {
         detail("Sharing is paused. Open the same tab on your phone to reconnect, or end the session here.")
       } else {

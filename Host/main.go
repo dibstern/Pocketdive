@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -113,23 +114,34 @@ func main() {
 	local := flag.Bool("local-pair", false, "Use the localhost signaling endpoint in demo mode only")
 	displays := flag.String("displays", "0", "Approved display IDs from the Mac menu")
 	tail := flag.Bool("tailscale", false, "One approved phone over private Tailscale Serve")
-	configure := flag.String("configure-phone", "", "Select a phone by Tailscale DNS name or IP")
+	listDevices := flag.Bool("list-devices", false, "List eligible Tailscale devices for the Mac menu as JSON")
+	phoneID := flag.String("phone-id", "", "Selected Tailscale node ID")
+	expectedHost := flag.String("expected-host", "", "Selected Mac Tailscale DNS name")
 	allowVoice := flag.Bool("allow-voice", false, "Allow phone microphone in this Tailscale session")
 	allowCamera := flag.Bool("allow-camera", false, "Allow phone camera in this Tailscale session")
 	flag.Parse()
-	if *configure != "" {
-		if panel || *tail || *demo {
-			log.Fatal("Run phone setup separately")
+	if *listDevices {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "Run -list-devices on its own.")
+			os.Exit(1)
 		}
-		check(configurePhone(*configure))
+		devices, err := readTailDevices(context.Background())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		check(json.NewEncoder(os.Stdout).Encode(devices))
 		return
 	}
+	if !*tail && (*phoneID != "" || *expectedHost != "") {
+		log.Fatal("Device selection requires -tailscale")
+	}
 	if *tail {
-		if !panel || *pocket || *webVoice || *demo || *local || *viewOnly || *address != "" || *pair || *reset {
+		if !panel || *phoneID == "" || *expectedHost == "" || flag.NArg() != 0 || *pocket || *webVoice || *demo || *local || *viewOnly || *address != "" || *pair || *reset {
 			emit("error", "tailscale")
 			return
 		}
-		if err := runTail(*displays, *allowVoice, *allowCamera, *syncVoice); err != nil {
+		if err := runTail(*phoneID, *expectedHost, *displays, *allowVoice, *allowCamera, *syncVoice); err != nil {
 			if errors.Is(err, pairingFailed) {
 				emit("error", "pair")
 			} else {

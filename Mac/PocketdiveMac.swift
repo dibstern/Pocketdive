@@ -40,7 +40,42 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var allowCamera = false
   @Published var allowVoice = true
   @Published var autoListen = true
-  var config: TailscaleConfig?
+  @Published private(set) var config: TailscaleConfig?
+  @Published var selectedDeviceID = ""
+  @Published private(set) var discoveryError = ""
+  @Published private var discovery: Task<Void, Never>?
+
+  var discovering: Bool { discovery != nil }
+  var selectedDevice: TailscaleConfig.Device? {
+    config?.devices.first(where: { $0.id == selectedDeviceID })
+  }
+
+  func refreshDevices() {
+    guard !testMode, popoverOpen, child == nil, !pocket, !connected, !discovering else { return }
+    discoveryError = ""
+    discovery = Task { @MainActor [weak self] in
+      let result = await TailscaleConfig.discover()
+      // A dismissed popover or a later request cannot inherit a stale result.
+      guard !Task.isCancelled, let self else { return }
+      self.discovery = nil
+      switch result {
+      case .found(let devices): self.updateDevices(devices)
+      case .failed(let message):
+        self.updateDevices(nil)
+        self.discoveryError = message
+      }
+    }
+  }
+
+  func updateDevices(_ next: TailscaleConfig?) {
+    // Only retain an explicit choice on refresh of the same inventory.
+    // A matching display name alone never selects a replacement device.
+    let match = next?.devices.first(where: { $0.id == selectedDeviceID })
+    if next?.host != config?.host || match == nil || match?.name != selectedDevice?.name {
+      selectedDeviceID = ""
+    }
+    config = next
+  }
 
   var displayName: String {
     displays.first(where: { $0.id == selectedDisplay })?.name ?? "Display unavailable"
@@ -62,14 +97,20 @@ func makeCode(_ invitation: String) -> NSImage? {
     autoListen = true
     allowCamera = false
     selectedDisplay = CGMainDisplayID()
-    config = nil
+    discovery?.cancel()
+    discovery = nil
+    discoveryError = ""
+    selectedDeviceID = ""
+    if !popoverOpen { config = nil }
   }
 
   var sessionArguments: [String]? {
-    guard readyForQR, selectedDisplay != 0, displays.contains(where: { $0.id == selectedDisplay }) else {
+    guard readyForQR, !discovering, let config, let device = selectedDevice,
+      selectedDisplay != 0, displays.contains(where: { $0.id == selectedDisplay }) else {
       return nil
     }
-    var args = ["-panel", "-tailscale", "-displays", String(selectedDisplay)]
+    var args = ["-panel", "-tailscale", "-phone-id", device.id, "-expected-host", config.host,
+                "-displays", String(selectedDisplay)]
     if allowCamera { args.append("-allow-camera") }
     if allowVoice {
       args.append("-allow-voice")
@@ -135,6 +176,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     if child == nil {
       ended = false
       refreshDisplays()
+      refreshDevices()
     }
   }
   var canApprove: Bool {
@@ -167,14 +209,9 @@ func makeCode(_ invitation: String) -> NSImage? {
     guard !testMode, popoverOpen, !pocket, child == nil, stopping == nil, !connected, !installingMic else { return }
     refresh()
     guard let args = sessionArguments, CGDisplayIsActive(selectedDisplay) != 0 else {
-      notice = "Check your display and permissions, then try again."
+      notice = "Choose a Tailscale device and check your display permissions, then try again."
       return
     }
-    guard let settings = TailscaleConfig.load() else {
-      notice = "From the Host folder, run go run . -configure-phone followed by your phone’s Tailscale name."
-      return
-    }
-    config = settings
     cancelPermissionWait()
     notice = ""
     ended = false
@@ -295,7 +332,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     let p = Process()
     let pipe = Pipe()
     let control = Pipe()
-    p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pocketdive-host")
+    p.executableURL = TailscaleConfig.helperURL
     p.arguments = arguments
     p.standardOutput = pipe
     p.standardInput = control
@@ -355,7 +392,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     case "pocket":
       guard pocket, popoverOpen, !connected, !pairing, qr == nil else { stop(); return }
       // A mismatched helper must never send the phone to a different website.
-      guard config?.accepts(value) == true, let code = makeCode(value) else {
+      guard selectedDevice != nil, config?.accepts(value) == true, let code = makeCode(value) else {
         stop()
         notice = "The helper returned an invalid pairing link. Check your Tailscale configuration."
         return
@@ -431,7 +468,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     case "delay": delay = value + " ms"
     case "error":
       switch value {
-      case "tailscale": notice = "Check Tailscale, HTTPS and your phone configuration. Port 9443 must be free."
+      case "tailscale": notice = "Refresh the Tailscale device list and choose your device again. Check HTTPS and make sure port 9443 is free."
       case "pair": notice = "This connection expired or was interrupted. Try a fresh code."
       case "audio": notice = "Voice is unavailable. Finish microphone setup and restart your Mac."
       case "access": notice = "Allow Pocketdive in Accessibility, then retry."

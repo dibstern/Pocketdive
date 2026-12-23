@@ -50,7 +50,7 @@ type tailSession struct {
 	grant      tailGrant
 }
 
-func runTail(display string, allowVoice, camera, syncVoice bool) error {
+func runTail(phoneID, expectedHost, display string, allowVoice, camera, syncVoice bool) error {
 	id, err := strconv.ParseUint(display, 10, 32)
 	if err != nil || id == 0 {
 		return errTail
@@ -61,7 +61,7 @@ func runTail(display string, allowVoice, camera, syncVoice bool) error {
 	defer cancel()
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	cfg, err := configuredTail(ctx)
+	cfg, err := selectedTail(ctx, phoneID, expectedHost)
 	if err != nil {
 		return errTail
 	}
@@ -255,17 +255,20 @@ func (h *tailSession) socket(w http.ResponseWriter, r *http.Request) {
 			_ = s.text("ended")
 			return
 		}
-		if !h.demo {
-			cfg, e := configuredTail(h.ctx)
-			if e != nil || cfg.PhoneID != h.cfg.PhoneID || cfg.Host != h.cfg.Host || cfg.Login != h.cfg.Login || !cfg.permits(r) {
-				_ = s.text("ended")
-				h.stop()
-				return
-			}
-		}
 	default:
 		_ = s.text("ended")
 		return
+	}
+	// Re-read local status after proof of possession, both on the first
+	// connection and on resume. A stale picker or reassigned address cannot
+	// change the device the Mac approved.
+	if !h.demo {
+		cfg, err := selectedTail(h.ctx, h.cfg.PhoneID, h.cfg.Host)
+		if err != nil || !h.cfg.sameDevice(cfg) || !cfg.permits(r) {
+			_ = s.text("ended")
+			h.stop()
+			return
+		}
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
 	defer cancel()

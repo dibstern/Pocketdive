@@ -23,38 +23,6 @@ import (
 
 var sampleTail = tailConfig{"mac.example.ts.net", "example@example.org", "phone-1", []netip.Addr{netip.MustParseAddr("100.80.1.2"), netip.MustParseAddr("fd7a:115c:a1e0::2")}}
 
-func TestSelectPhone(t *testing.T) {
-	var status tailStatus
-	if err := json.Unmarshal([]byte(`{
- "BackendState":"Running","Self":{"UserID":7,"DNSName":"mac.example.ts.net."},
- "CertDomains":["mac.example.ts.net"],"User":{"7":{"LoginName":"example@example.org"}},
- "Peer":{
- "p1":{"ID":"phone-1","UserID":7,"DNSName":"phone.example.ts.net.","TailscaleIPs":["100.80.1.2","fd7a:115c:a1e0::2"]},
- "p2":{"ID":"phone-2","UserID":8,"DNSName":"friend.example.ts.net.","TailscaleIPs":["100.80.1.3"]},
- "p3":{"ID":"phone-3","UserID":7,"DNSName":"tagged.example.ts.net.","Tags":["tag:server"],"TailscaleIPs":["100.80.1.4"]},
- "p4":{"ID":"phone-4","UserID":7,"DNSName":"lan.example.ts.net.","TailscaleIPs":["192.168.0.5"]}}}`), &status); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"phone", "phone.example.ts.net", "100.80.1.2", "fd7a:115c:a1e0::2"} {
-		cfg, err := status.config(name)
-		if err != nil || cfg.Host != sampleTail.Host || cfg.Login != sampleTail.Login || cfg.PhoneID != sampleTail.PhoneID || len(cfg.PhoneIPs) != 2 {
-			t.Fatal("selection failed")
-		}
-	}
-	for _, name := range []string{"", "friend", "unknown", "tagged", "lan", "100.80.1.3"} {
-		if _, err := status.config(name); err == nil {
-			t.Fatal("accepted unapproved peer")
-		}
-	}
-	for _, host := range []string{"mac.example.ts.net.evil", "localhost", "user@mac.example.ts.net", "mac.example.ts.net/path"} {
-		status.Self.DNSName = host
-		status.CertDomains = []string{host}
-		if _, err := status.config("phone"); err == nil {
-			t.Fatal("accepted invalid host")
-		}
-	}
-}
-
 func TestServeRoute(t *testing.T) {
 	var sc serveConfig
 	if err := json.Unmarshal([]byte(`{"TCP":{"443":{"HTTPS":true}},"Foreground":{"test":{

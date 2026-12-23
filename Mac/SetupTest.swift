@@ -16,14 +16,50 @@ import SwiftUI
     let host = NSHostingController(rootView: Panel(m: sample))
     let measured = host.sizeThatFits(in: CGSize(width: 358, height: sample.menuHeight))
     guard measured.height < 400, abs(measured.height - host.view.fittingSize.height) < 1 else { return false }
+    sample.popoverOpen = true
+    sample.refreshDevices()
+    guard !sample.discovering, sample.config == nil, sample.child == nil else { return false }
     sample.screenOK = true
     sample.allowVoice = false
-    guard sample.sessionArguments == ["-panel", "-tailscale", "-displays", "10"] else { return false }
+    let inventory = """
+      {"host":"mac.example.ts.net","devices":[
+        {"id":"node1","name":"test-phone","os":"iOS","online":true},
+        {"id":"node2","name":"test-tablet","os":"iPadOS","online":false}
+      ]}
+      """
+    guard let config = TailscaleConfig.decode(Data(inventory.utf8)),
+      TailscaleConfig.decode(Data(inventory.replacingOccurrences(of: "node2", with: "node1").utf8)) == nil,
+      TailscaleConfig.decode(Data(inventory.replacingOccurrences(of: "ts.net", with: "example.org").utf8)) == nil
+    else { return false }
+    sample.updateDevices(TailscaleConfig(host: config.host, devices: []))
+    guard sample.selectedDeviceID.isEmpty, sample.sessionArguments == nil else { return false }
+    sample.updateDevices(config)
+    guard sample.selectedDeviceID.isEmpty, sample.sessionArguments == nil else { return false }
+    sample.selectedDeviceID = "unknown"
+    guard sample.sessionArguments == nil else { return false }
+    sample.selectedDeviceID = "node2"
+    guard sample.selectedDevice?.online == false, sample.selectedDevice?.name == "test-tablet",
+      sample.sessionArguments?.contains("node2") == true else { return false }
+    sample.updateDevices(TailscaleConfig(host: config.host, devices: [config.devices[0]]))
+    guard sample.selectedDeviceID.isEmpty, sample.sessionArguments == nil else { return false }
+    sample.selectedDeviceID = "node1"
+    let replacement = TailscaleConfig.Device(id: "new-node", name: "test-phone", os: "iOS", online: true)
+    sample.updateDevices(TailscaleConfig(host: config.host, devices: [replacement]))
+    guard sample.selectedDeviceID.isEmpty, sample.sessionArguments == nil else { return false }
+    sample.updateDevices(config)
+    sample.selectedDeviceID = "node1"
+    sample.updateDevices(TailscaleConfig(host: "other.example.ts.net", devices: config.devices))
+    guard sample.selectedDeviceID.isEmpty, sample.sessionArguments == nil else { return false }
+    sample.updateDevices(config)
+    sample.selectedDeviceID = "node1"
+    sample.updateDevices(config)
+    let flags = ["-panel", "-tailscale", "-phone-id", "node1", "-expected-host", config.host, "-displays"]
+    guard sample.sessionArguments == flags + ["10"] else { return false }
     sample.selectedDisplay = 99
     guard sample.sessionArguments == nil else { return false }
     sample.selectedDisplay = 11
     sample.allowCamera = true
-    guard sample.sessionArguments == ["-panel", "-tailscale", "-displays", "11", "-allow-camera"] else { return false }
+    guard sample.sessionArguments == flags + ["11", "-allow-camera"] else { return false }
     sample.allowVoice = true
     guard !sample.readyForQR else { return false }
     sample.driver = true
@@ -36,7 +72,8 @@ import SwiftUI
     guard sample.sessionArguments?.last == "-sync-voice", MenuMark.image().isTemplate, MenuMark.image().isValid
     else { return false }
     sample.dismissed()
-    guard sample.allowVoice, !sample.allowCamera, sample.autoListen else { return false }
+    guard sample.allowVoice, !sample.allowCamera, sample.autoListen, sample.selectedDeviceID.isEmpty,
+      sample.config == nil else { return false }
     sample.pocket = true
     sample.connected = true
     sample.input = Pipe()
@@ -54,19 +91,20 @@ import SwiftUI
     guard !sample.pocket, !sample.connected, sample.allowVoice else { return false }
     sample.popoverOpen = true
     let testKey = String(repeating: "A", count: 43)
-    let config = TailscaleConfig(host: "mac.example.ts.net")
     for prefix in [
       "https://example.org/#tail=", "https://other.example.ts.net:9443/#tail=",
       "http://mac.example.ts.net:9443/#tail=", "https://mac.example.ts.net:443/#tail=",
       "https://mac.example.ts.net:9443/?tail=", "https://mac.example.ts.net:9443/#tail=x",
     ] {
       sample.pocket = true
-      sample.config = config
+      sample.updateDevices(config)
+      sample.selectedDeviceID = "node1"
       sample.event("pocket " + prefix + testKey)
       guard sample.qr == nil, !sample.pocket else { return false }
     }
     sample.pocket = true
-    sample.config = config
+    sample.updateDevices(config)
+    sample.selectedDeviceID = "node1"
     sample.event("pocket https://mac.example.ts.net:9443/#tail=" + testKey)
     guard sample.qr != nil else { return false }
     sample.event("session pocket")
@@ -77,7 +115,8 @@ import SwiftUI
     func simulateScan() {
       sample.popoverOpen = true
       sample.pocket = true
-      sample.config = config
+      sample.updateDevices(config)
+      sample.selectedDeviceID = "node1"
       sample.event("pocket https://mac.example.ts.net:9443/#tail=" + testKey)
       sample.event("pairing 1")
       sample.event("verify phone")
@@ -99,10 +138,10 @@ import SwiftUI
     sample.phoneDigits = "001234"
     sample.approvePhone()
     sample.event("session pocket")
-    guard sample.connected, !sample.popoverOpen else { return false }
+    guard sample.connected, !sample.popoverOpen, sample.selectedDeviceID == "node1" else { return false }
     sample.dismissed()
     sample.stop()
-    guard approval.fileHandleForReading.readDataToEndOfFile() == Data("allow 001234\nvisible\n".utf8)
+    guard sample.selectedDeviceID.isEmpty, approval.fileHandleForReading.readDataToEndOfFile() == Data("allow 001234\nvisible\n".utf8)
       else { return false }
     let rects = [CGRect(x: 0, y: 0, width: 1512, height: 949),
                  CGRect(x: -1024, y: 40, width: 1024, height: 540),
